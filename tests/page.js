@@ -5,10 +5,11 @@ exports.boot = function (hash, store, opt) {
   const dom = new JSDOM(html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style>[\s\S]*?<\/style>/, ''), { url: 'https://marvelranker.com/' + (hash || ''), runScripts: 'outside-only', referrer: opt.referrer, pretendToBeVisual: true, virtualConsole: vc }), w = dom.window;
   Object.assign(w, { matchMedia: q => ({ matches: !!(opt.media && opt.media.test(q)), addEventListener() {} }), scrollTo() {}, scrollBy() {}, TextEncoder, TextDecoder });
   w.Element.prototype.scrollIntoView = function () {}; Object.defineProperty(w.HTMLElement.prototype, 'offsetParent', { get() { return this.parentNode; } });
+  if (opt.before) opt.before(w);
   if (opt.fetch) w.fetch = opt.fetch; for (const k in store || {}) w.localStorage.setItem(k, store[k]);
   if (opt.blocked) Object.defineProperty(w, 'localStorage', { get() { throw new Error('blocked'); } });
   let copied = []; Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: t => { copied.push(t); return Promise.resolve(); } }, configurable: true });
-  w.eval(scripts.slice(1).join('\n').replace(/communityUrl: '[^']*'/, "communityUrl: '" + (opt.url || '') + "'") + '\n;window.T={get CUR(){return CUR},get S(){return S},get PAIR(){return PAIR},CATALOG,Core,PLOTS,pick,show,L};');
+  w.eval(scripts.slice(1).join('\n').replace(/communityUrl: '[^']*'/, "communityUrl: '" + (opt.url || '') + "'").replace(/shareUrl: '[^']*'/, "shareUrl: '" + (opt.share || '') + "'") + '\n;window.T={get CUR(){return CUR},get S(){return S},get PAIR(){return PAIR},CATALOG,Core,PLOTS,pick,show,L};');
   const $ = s => w.document.querySelector(s), $$ = s => [...w.document.querySelectorAll(s)], wait = ms => new Promise(r => setTimeout(r, ms));
   const open = () => $('#modal-wrap').classList.contains('show');
   const click = async t => {

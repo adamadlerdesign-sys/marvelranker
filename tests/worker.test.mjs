@@ -23,6 +23,8 @@ assert.equal((await put(hexk(99), undefined, '3.3.3.3', O, 'DELETE')).status, 20
 let codes = []; for (let k = 0; k < 12; k++) codes.push((await put(hexk(500 + k), [1, 2, 3, 4, 5], '7.7.7.7')).status); assert.deepEqual(codes, [...Array(10).fill(200), 429, 429]); console.log('ok 10 new lists a day per connection');
 codes = 0; for (let k = 0; k < 70; k++) if ((await put(hexk(800), [1, 2, 3, 4, 5, 60 + k % 9], '8.8.8.8')).status === 429) codes++; assert.equal(codes, 10); console.log('ok 60 changes a day per connection');
 const dump = JSON.stringify([(await db.prepare('SELECT * FROM lists').all()).results, (await db.prepare('SELECT * FROM hits').all()).results]); assert(!/\d\.\d\.\d\.\d/.test(dump)); assert(!dump.includes(hexk(10))); console.log('ok no address or key is stored in the clear');
+// recounts slow down as they cost more reads, and never pass 1.5 million rows a day
+const { gap } = await import('../community/src/worker.js'); assert.equal(gap(0), 600); assert.equal(gap(5000), 600); for (const n of [2e4, 3e5, 2e6]) assert(864e2 / gap(n) * n <= 15e5); assert(s.every >= 600); console.log('ok recounts stay inside the free plan');
 /* takes */
 const call = (path, method, b, ip = '4.4.4.4', origin = O) => mf.dispatchFetch('http://s' + path, { method, headers: { ...(origin ? { Origin: origin } : {}), 'CF-Connecting-IP': ip }, body: b ? JSON.stringify(b) : undefined });
 const T = (k, over = {}) => ({ key: hexk(k), title: 8, text: 'Best fights in the series. ||The twist|| lands.', name: 'Adam', rank: 2, of: 20, grade: 9.4, ...over }), read = async q => (await (await call('/v1/takes' + q, 'GET')).json()).takes;
