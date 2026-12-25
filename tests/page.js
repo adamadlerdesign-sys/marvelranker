@@ -9,7 +9,7 @@ exports.boot = function (hash, store, opt) {
   if (opt.fetch) w.fetch = opt.fetch; for (const k in store || {}) w.localStorage.setItem(k, store[k]);
   if (opt.blocked) Object.defineProperty(w, 'localStorage', { get() { throw new Error('blocked'); } });
   let copied = []; Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: t => { copied.push(t); return Promise.resolve(); } }, configurable: true });
-  w.eval(scripts.slice(1).join('\n').replace(/communityUrl: '[^']*'/, "communityUrl: '" + (opt.url || '') + "'").replace(/shareUrl: '[^']*'/, "shareUrl: '" + (opt.share || '') + "'") + '\n;window.T={get CUR(){return CUR},get S(){return S},get PAIR(){return PAIR},CATALOG,Core,PLOTS,pick,show,L};');
+  w.eval((opt.short ? scripts.slice(1).join('\n').replace(/(const CATALOG = \[[\s\S]*?)\n\];/, '$1\n]; CATALOG.pop();').replace('[[118,', '[[0,') : scripts.slice(1).join('\n')).replace(/communityUrl: '[^']*'/, "communityUrl: '" + (opt.url || '') + "'").replace(/shareUrl: '[^']*'/, "shareUrl: '" + (opt.share || '') + "'") + '\n;window.T={get CUR(){return CUR},get S(){return S},get PAIR(){return PAIR},CATALOG,Core,PLOTS,pick,show,L,do:x=>eval(x)};');
   const $ = s => w.document.querySelector(s), $$ = s => [...w.document.querySelectorAll(s)], wait = ms => new Promise(r => setTimeout(r, ms));
   const open = () => $('#modal-wrap').classList.contains('show');
   const click = async t => {
