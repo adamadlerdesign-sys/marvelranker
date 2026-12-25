@@ -672,6 +672,12 @@ textarea.inp{display:block;font:16px/1.45 var(--body);min-height:120px;padding:1
   .slab .s-n{font-size:38px;padding:8px 12px 6px 9px}.slab.s1 .s-n{font-size:62px;padding:9px 16px 7px 58px}
   .taste{font-size:17px}
 }
+/* the same lists on every device */
+.keep{display:flex;align-items:center;justify-content:space-between;gap:10px 18px;flex-wrap:wrap;margin:22px 0 18px;color:var(--dim)}
+.sy{display:grid;gap:14px;max-width:760px;margin-top:26px}.sy .btn-row{align-items:center}.sy-note{max-width:760px;margin-top:18px}.sy-note .link{min-height:0;padding:0}
+.sy-link{display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px;align-items:center}.sy-link .qr{width:100%;border-radius:10px;display:block}.sy-link>div{display:grid;gap:10px;justify-items:start}
+.sy-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;overflow-wrap:anywhere}.card .sy-link b,.sy p b{color:var(--txt)}
+@media (max-width:620px){.sy-link{grid-template-columns:1fr}.sy-link .qr{max-width:240px;margin:auto}.keep .btn{width:100%}}
 </style>
 </head>
 <body>
@@ -701,6 +707,7 @@ textarea.inp{display:block;font:16px/1.45 var(--body);min-height:120px;padding:1
   <section class="screen" id="scr-everyone"></section>
   <section class="screen" id="scr-about"></section>
   <section class="screen" id="scr-versus"></section>
+  <section class="screen" id="scr-sync"></section>
 </main>
 
 <nav class="tabs" id="tabs" aria-label="Your list"></nav>
@@ -896,9 +903,12 @@ const Core = (function () {
     o.tierHist = intList(o.tierHist);
     o.tierQueue = Array.isArray(o.tierQueue) ? intList(o.tierQueue) : null;
     var tier = {}; Object.keys(o.tier || {}).forEach(function (k) { if (live(+k) && TIERS.indexOf(o.tier[k]) >= 0) tier[k] = o.tier[k]; }); o.tier = tier;
-    o.met = o.met && typeof o.met === 'object' ? o.met : {};
+    var met = {}, piles = {}, st = o.rankStats; Object.keys(o.met || {}).forEach(function (k) { if (/^\d+-\d+$/.test(k)) met[k] = 1; }); o.met = met;
+    Object.keys(o.tierOf).forEach(function (k) { var v = +o.tierOf[k]; if (live(+k) && v >= 0 && v < 4 && v % 1 === 0) piles[k] = v; }); o.tierOf = piles;
+    if (st) { o.rankStats = { comps: Math.max(0, +st.comps || 0), at: +st.at || 0 }; if (st.derived) o.rankStats.derived = String(st.derived).slice(0, 40); }
+    if (o.lastEdit !== undefined) o.lastEdit = +o.lastEdit || 0;
     if (!(+o.locked > 0) || !Array.isArray(o.final)) delete o.locked;
-    if (o.base) { o.base = { order: intList(o.base.order), at: o.base.at || 0 }; if (!o.base.order.length) delete o.base; }
+    if (o.base) { o.base = { order: intList(o.base.order), at: +o.base.at || 0 }; if (!o.base.order.length) delete o.base; }
     if (Array.isArray(o.final)) {
       o.final = intList(o.final); o.rank = null; o.seen = o.final.slice();
       if (!o.final.length) o.final = null;
@@ -915,7 +925,7 @@ const Core = (function () {
       r.queues = buckets(r.queues).map(take);
       r.later = take(intList(r.later));
       r.later = r.later.concat(o.seen.filter(function (i) { return !used.has(i); }));
-      r.comps = Math.max(0, +r.comps || 0);
+      r.comps = Math.max(0, +r.comps || 0); if (r.again) r.again = intList(r.again);
       r.hist = Array.isArray(r.hist) ? r.hist.filter(function (x) { return typeof x === 'string'; }).slice(-40) : [];
       o.seen = uniq(o.seen.concat(flat(r.sorted), flat(r.queues), r.later, r.cur ? [r.cur.item] : []));
     } else o.rank = null;
@@ -947,7 +957,10 @@ const Core = (function () {
     s.lists = (Array.isArray(s.lists) ? s.lists : []).filter(function (l) { return l && typeof l === 'object'; }).map(cleanList);
     s.friends = (Array.isArray(s.friends) ? s.friends : []).map(cleanFriend).filter(Boolean);
     s.grades = cleanGrades(s.grades);
-    var takes = {}; Object.keys(s.takes || {}).forEach(function (k) { var x = s.takes[k], t = cleanTake(x && x.t); if (live(+k) && t) { takes[k] = { t: t, at: +x.at || 0 }; if (typeof x.id === 'string') takes[k].id = x.id; } }); s.takes = takes;
+    if (s.crowd) { var c = s.crowd; if (typeof c.key !== 'string' || !/^[0-9a-f]{32}$/.test(c.key)) delete s.crowd; else { s.crowd = { on: !!c.on, key: c.key }; ['sent', 'list'].forEach(function (k) { if (c[k] !== undefined) s.crowd[k] = String(c[k]); }); } }
+    var takes = {}; Object.keys(s.takes || {}).forEach(function (k) { var x = s.takes[k], t = cleanTake(x && x.t); if (live(+k) && t) { takes[k] = { t: t, at: +x.at || 0 }; if (typeof x.id === 'string') { takes[k].id = x.id; if (/^[0-9a-f]{32}$/.test(x.k)) takes[k].k = x.k; } } }); s.takes = takes;
+    if (s.aside) { var aside = {}; Object.keys(s.aside).forEach(function (k) { var a = live(+k) && Array.isArray(s.aside[k]) ? s.aside[k].map(function (x) { return { t: cleanTake(x && x.t), at: +(x && x.at) || 0 }; }).filter(function (x) { return x.t; }) : []; if (a.length) aside[k] = a; }); s.aside = aside; if (!Object.keys(aside).length) delete s.aside; }
+    if (s.crowdOld) s.crowdOld = Array.isArray(s.crowdOld) ? s.crowdOld.filter(function (x) { return x && /^[0-9a-f]{32}$/.test(x.key); }).map(function (x) { return { key: x.key, on: !!x.on, takes: intList(x.takes) }; }) : [];
     ['agreed', 'reported'].forEach(function (k) { s[k] = Array.isArray(s[k]) ? s[k].filter(function (x) { return typeof x === 'string'; }).slice(-500) : []; });
     if (!s.lists.some(function (l) { return l.id === s.active; })) s.active = s.lists.length ? s.lists[0].id : null;
     return s;
@@ -1277,6 +1290,146 @@ const Core = (function () {
     return p && p.v === 1 ? migrateV1(p) : cleanState(p);
   }
 
+  /* ---------- one person, several devices ----------
+     Joins two saves that grew out of the same earlier one (base). What only one side changed is taken from that side,
+     a change beats a deletion, and a list or take changed on both sides is kept twice. With no base nothing counts as deleted. */
+  function canon(x) {
+    if (Array.isArray(x)) return '[' + x.map(canon).join() + ']';
+    if (x && typeof x === 'object') return '{' + Object.keys(x).filter(function (k) { return x[k] !== undefined; }).sort().map(function (k) { return JSON.stringify(k) + ':' + canon(x[k]); }).join() + '}';
+    return x === undefined ? 'null' : JSON.stringify(x);
+  }
+  function tag(s) { var a = 5381, b = 52711; for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); a = (a * 33 ^ c) >>> 0; b = (b * 31 + c) >>> 0; } return a.toString(36) + b.toString(36); }
+  function up(a) { return a.slice().sort(function (x, y) { return x - y; }); }
+  // Everything about where titles stand. Opening the matchup screen draws the next title from the line, so that step is taken on both sides before comparing.
+  var PLACES = ['seen', 'tierQueue', 'tierOf', 'tierHist', 'rank', 'final', 'rankStats', 'base', 'lastEdit', 'locked'];
+  function places(l) {
+    var r = null, open = !l.final && !l.rank;
+    if (l.rank) { var c = { rank: clone({ queues: l.rank.queues, sorted: l.rank.sorted, cur: l.rank.cur, later: l.rank.later }) }; ensureCur(c); r = c.rank; r = [r.sorted, r.queues.map(up), up(r.later || []), r.cur ? [r.cur.item, r.cur.t, r.cur.lo, r.cur.hi] : 0]; }
+    return canon([l.final || 0, r || 0, l.locked || 0, open ? up(l.seen) : 0, open && l.tierQueue ? up(l.tierQueue) : 0, open ? l.tierOf : 0]);
+  }
+  function restOf(l) { var o = {}; Object.keys(l).forEach(function (k) { if (PLACES.indexOf(k) < 0 && ['id', 'title', 'tier', 'met'].indexOf(k) < 0) o[k] = l[k]; }); return o; }
+  function listSig(l, met) { return canon([places(l), l.title, l.tier, met ? l.met : 0, restOf(l)]); }
+  // three-way, key by key; pick(mine, theirs, key) settles a key both sides changed
+  function join3(b, m, t, pick) {
+    var out = {}, same = function (x, y) { return canon(x) === canon(y); }; b = b || {}; m = m || {}; t = t || {};
+    uniq(Object.keys(m).concat(Object.keys(t))).forEach(function (k) {
+      var B = b[k], M = m[k], T = t[k], v = same(M, T) || same(T, B) ? M : same(M, B) ? T : M === undefined ? T : T === undefined ? M : pick(M, T, k);
+      if (v !== undefined) out[k] = v;
+    });
+    return out;
+  }
+  function byId(s) { var o = {}; ((s && s.lists) || []).forEach(function (l) { o[l.id] = l; }); return o; }
+  function joinList(b, m, t, newer, notes) {
+    var pm = places(m), pt = places(t), pb = b && places(b), side = pm === pt || pt === pb ? m : pm === pb ? t : null, extra = null;
+    if (!side) {
+      var rank = function (l) { return order(l).length ? 2 : l.seen.length ? 1 : 0; }, d = rank(m) - rank(t) || (m.lastEdit || 0) - (t.lastEdit || 0);
+      side = d > 0 ? m : t; var other = side === m ? t : m, has = new Set(side.seen);
+      // picks that haven't been ranked and are all on the kept one add nothing
+      if (order(other).length || other.tierQueue || !other.seen.every(function (i) { return has.has(i); })) {
+        extra = clone(other); extra.id = 'c' + tag(other.id + listSig(other)); extra.title = Array.from(other.title).slice(0, 27).join('') + ' (other copy)';
+        notes.push({ title: side.title, copy: extra.title, id: extra.id });
+      }
+      if (extra) return [side, extra];
+    }
+    var o = { id: m.id };
+    PLACES.forEach(function (k) { if (side[k] !== undefined) o[k] = side[k]; });
+    var B = b || {}, w = newer ? function (x) { return x; } : function (x, y) { return y; };
+    Object.assign(o, join3(restOf(B), restOf(m), restOf(t), w), join3({ title: B.title }, { title: m.title }, { title: t.title }, w));
+    o.tier = join3(B.tier, m.tier, t.tier, w); o.met = join3(B.met, m.met, t.met, w);
+    Object.keys(o.tier).forEach(function (k) { if (o.seen.indexOf(+k) < 0) delete o.tier[k]; });
+    return [side === m && listSig(o, 1) === listSig(m, 1) ? m : o, null];
+  }
+  function friendMap(s) {
+    var o = {}; ((s && s.friends) || []).forEach(function (f) { var k = f.name + '\n' + f.title; if (o[k]) k += '\n' + f.order.join(); o[k] = f; }); return o;
+  }
+  function joinFriends(b, m, t) {
+    var bare = function (f) { return f && canon([f.order, f.grades || {}, f.takes || {}]); }, B = friendMap(b), M = friendMap(m), T = friendMap(t);
+    return uniq(Object.keys(M).concat(Object.keys(T))).map(function (k) {
+      var x = bare(M[k]), y = bare(T[k]), z = bare(B[k]);
+      return x === y || y === z ? M[k] : x === z ? T[k] : !M[k] ? T[k] : !T[k] ? M[k] : (M[k].at || 0) >= (T[k].at || 0) ? M[k] : T[k];
+    }).filter(Boolean);
+  }
+  function bag(a, key) { var o = {}; (a || []).forEach(function (x) { o[key ? x[key] : x] = x; }); return o; }
+  function vals(o) { return Object.keys(o).map(function (k) { return o[k]; }); }
+  // Each device may have posted takes or counted a list under a code of its own. One code stays, and the other is noted so its list can be taken out.
+  function joinCrowd(out, b, m, t) {
+    var M = m.crowd, T = t.crowd, old = join3(bag(b && b.crowdOld, 'key'), bag(m.crowdOld, 'key'), bag(t.crowdOld, 'key'), function (x, y) { return { key: x.key, on: x.on || y.on, takes: uniq((x.takes || []).concat(y.takes || [])) }; });
+    var keep = !M || !M.key ? T || M : !T || !T.key ? M : null, two = !!(M && M.key && T && T.key);
+    var again = false;
+    if (two && M.key === T.key) { // which list counts, and what was last sent of it, belong together
+      var P = b && b.crowd && b.crowd.key === M.key ? b.crowd : {}, un = function (c) { return canon([c.on ? 1 : 0, c.on ? c.list || 0 : 0]); }, all = function (c) { return un(c) + (c.sent || ''); };
+      keep = un(M) === un(T) ? (all(M) === all(P) ? T : M) : un(T) === un(P) ? M : un(M) === un(P) ? T : !M.on || !T.on ? { on: false, key: M.key } : T;
+      again = !keep.on && !!M.on !== !!T.on;   // taken out on one device while the other may just have sent it again: take it out once more
+    } else if (two) {
+      keep = M.on && !T.on ? M : T; var lose = keep === M ? T : M;
+      old[lose.key] = { key: lose.key, on: !!lose.on || !!(old[lose.key] && old[lose.key].on), takes: (old[lose.key] && old[lose.key].takes) || [] };
+    }
+    if (keep) { out.crowd = clone(keep); delete old[keep.key]; if (again) old[keep.key] = { key: keep.key, on: true, takes: [] }; }
+    return old;
+  }
+  function joinTakes(out, b, m, t, old) {
+    var own = function (s) { var o = {}; Object.keys((s && s.takes) || {}).forEach(function (i) { var x = Object.assign({}, s.takes[i]); if (x.id && !x.k && s.crowd) x.k = s.crowd.key; o[i] = x; }); return o; };
+    var bare = function (x) { return x && canon([x.t, x.id]); }, B = own(b), M = own(m), T = own(t), key = out.crowd && out.crowd.key, spare = {};
+    ['aside'].forEach(function (f) { var flat3 = function (s) { var o = {}; Object.keys((s && s[f]) || {}).forEach(function (i) { s[f][i].forEach(function (x) { o[i + '|' + x.t] = x; }); }); return o; }; spare = join3(flat3(b), flat3(m), flat3(t), function (x) { return x; }); });
+    out.takes = {};
+    uniq(Object.keys(M).concat(Object.keys(T))).forEach(function (i) {
+      var x = M[i], y = T[i], z = B[i], keep = bare(x) === bare(y) || bare(y) === bare(z) ? x : bare(x) === bare(z) ? y : !x ? y : !y ? x : null;
+      if (!keep && x && y && x.t === y.t) keep = x.id && !y.id ? x : y.id && !x.id ? y : x.k !== y.k && (x.k === key || y.k === key) ? (x.k === key ? x : y) : (x.at || 0) >= (y.at || 0) ? x : y;
+      if (!keep && x && y) { keep = (x.at || 0) > (y.at || 0) ? x : y; var o = keep === x ? y : x; spare[i + '|' + o.t] = { t: o.t, at: o.at || 0 }; if (!keep.id && o.id) { keep = Object.assign({}, keep, { id: o.id, k: o.k }); } }
+      if (!keep) return;
+      [x, y].forEach(function (p) { if (p && p.id && keep.id !== p.id && p.k && p.k !== keep.k) { var e = old[p.k] = old[p.k] || { key: p.k, on: false, takes: [] }; e.takes = uniq((e.takes || []).concat([+i])); } });
+      keep = Object.assign({}, keep); if (keep.k === key || !keep.id) delete keep.k;
+      out.takes[i] = keep;
+    });
+    out.aside = {}; Object.keys(spare).forEach(function (k) { var i = k.slice(0, k.indexOf('|')); if (out.takes[i] && out.takes[i].t === spare[k].t) return; (out.aside[i] = out.aside[i] || []).push(spare[k]); });
+    out.crowdOld = vals(old).filter(function (x) { return x.on || (x.takes && x.takes.length); });
+    if (!Object.keys(out.aside).length) delete out.aside; if (!out.crowdOld.length) delete out.crowdOld;
+  }
+  var OWN = ['v', 'active', 'srev', 'stry', 'sn', 'updatedAt'], KNOWN = OWN.concat(['name', 'lists', 'friends', 'grades', 'takes', 'aside', 'agreed', 'reported', 'crowd', 'crowdOld']);
+  function others(s) { var o = {}; Object.keys(s || {}).forEach(function (k) { if (KNOWN.indexOf(k) < 0) o[k] = s[k]; }); return o; }
+  function merge(b, m, t) {
+    var newer = (m.updatedAt || 0) >= (t.updatedAt || 0), w = newer ? function (x) { return x; } : function (x, y) { return y; }, notes = [];
+    var B = byId(b), M = byId(m), T = byId(t), out = { v: 2 }, lists = [], extra = [];
+    m.lists.concat(t.lists.filter(function (l) { return !M[l.id]; })).forEach(function (l) {
+      var x = M[l.id], y = T[l.id], z = B[l.id];
+      if (x && y) { var r = joinList(z, x, y, newer, notes); lists.push(r[0]); if (r[1]) extra.push([l.id, r[1]]); return; }
+      if (!z || listSig(l) !== listSig(z)) lists.push(l);           // new here, or changed since the other side deleted it
+    });
+    extra.forEach(function (e) { if (lists.some(function (l) { return l.id === e[1].id; })) return; lists.splice(lists.findIndex(function (l) { return l.id === e[0]; }) + 1, 0, e[1]); });
+    var nm = function (s) { return { name: (s && s.name) || undefined }; };
+    Object.assign(out, join3(others(b), others(m), others(t), w)); out.name = join3(nm(b), nm(m), nm(t), w).name || '';
+    // how often someone said no to being counted: the most times wins, so no device asks again
+    var am = m.askedCount, at = t.askedCount; if (am && at) out.askedCount = (am.n || 0) - (at.n || 0) || (am.at || 0) - (at.at || 0) ? ((am.n || 0) - (at.n || 0) || (am.at || 0) - (at.at || 0)) > 0 ? am : at : am;
+    out.lists = lists; out.friends = joinFriends(b, m, t); out.grades = join3(b && b.grades, m.grades, t.grades, w);
+    ['agreed', 'reported'].forEach(function (k) { out[k] = vals(join3(bag(b && b[k]), bag(m[k]), bag(t[k]), w)).slice(-500); });
+    joinTakes(out, b, m, t, joinCrowd(out, b, m, t));
+    out.active = lists.some(function (l) { return l.id === m.active; }) ? m.active : lists.length ? lists[0].id : null;
+    ['srev', 'stry', 'sn'].forEach(function (k) { if (m[k] !== undefined) out[k] = m[k]; });
+    out.updatedAt = Math.max(m.updatedAt || 0, t.updatedAt || 0);
+    return { state: out, twice: notes };
+  }
+  // what leaves this device: everything but the undo steps and which list happens to be open
+  function syncCopy(s) { var o = cleanState(clone(s)); OWN.forEach(function (k) { if (k !== 'v' && k !== 'updatedAt') delete o[k]; }); o.lists.forEach(function (l) { if (l.rank) l.rank.hist = []; }); return o; }
+  function syncSig(s) {
+    var L = {}, F = {}; s.lists.forEach(function (l) { L[l.id] = listSig(l, 1); }); var f = friendMap(s); Object.keys(f).forEach(function (k) { F[k] = [f[k].order, f[k].grades || {}, f[k].takes || {}]; });
+    var c = s.crowd || {}; return canon([s.name || '', L, vals(F).map(canon).sort(), s.grades, s.takes, Object.keys(s.aside || {}).map(function (i) { return s.aside[i].map(function (x) { return i + '|' + x.t; }); }).reduce(function (a, x) { return a.concat(x); }, []).sort(), up2(s.agreed), up2(s.reported), [!!c.on, c.key || '', c.list || '', c.sent || ''], (s.crowdOld || []).map(canon).sort(), others(s)]);
+  }
+  function up2(a) { return (a || []).slice().sort(); }
+  // a private code: 16 random bytes and a 12-bit check, as 28 letters and digits that are hard to mix up
+  var ABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  function codeCheck(b) { var h = 2166136261; b.forEach(function (x) { h = Math.imul(h ^ x, 16777619) >>> 0; }); return (h ^ h >>> 12 ^ h >>> 24) & 4095; }
+  function writeCode(b) {
+    var bits = '', out = ''; b.forEach(function (x) { bits += (x + 256).toString(2).slice(1); }); bits += (codeCheck(b) + 4096).toString(2).slice(1);
+    for (var i = 0; i < 140; i += 5) out += ABC[parseInt(bits.slice(i, i + 5), 2)];
+    return out.match(/.{4}/g).join('-');
+  }
+  function readCode(raw) { // from a code or a whole link; null when it can't be right
+    var s = String(raw), m = s.match(/#sync=([^&\s]+)/); s = (m ? m[1] : s).toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, ''); if (s.length !== 28) return null;
+    var bits = ''; for (var i = 0; i < 28; i++) { var v = ABC.indexOf(s[i]); if (v < 0) return null; bits += (v + 32).toString(2).slice(1); }
+    var b = new Uint8Array(16); for (i = 0; i < 16; i++) b[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+    return parseInt(bits.slice(128), 2) === codeCheck(b) ? b : null;
+  }
+
   /* ---------- search ---------- */
   function norm(s) { return String(s).toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, ''); }
   function matches(i, q) { q = norm(q); var t = CATALOG[i]; return !q || norm(t.t).indexOf(q) >= 0 || (q.length >= 2 && String(t.y).indexOf(q) === 0); }
@@ -1290,6 +1443,7 @@ const Core = (function () {
     move: move, insertAt: insertAt, remove: remove, addTitles: addTitles, askAgain: askAgain,
     finished: finished, bestDonor: bestDonor, copyOrder: copyOrder, headStart: headStart,
     setTier: setTier, lanes: lanes, fillTiers: fillTiers, score: score, scoreOf: scoreOf, compare: compare,
+    merge: merge, syncCopy: syncCopy, syncSig: syncSig, tag: tag, writeCode: writeCode, readCode: readCode, b64encode: b64encode, b64decode: b64decode,
     encodeShare: encodeShare, encodePreview: encodePreview, decodeShare: decodeShare, encodeBackup: encodeBackup, decodeBackup: decodeBackup, matches: matches, norm: norm
   };
 })();
@@ -1329,6 +1483,7 @@ var Crowd = (function () {
   function newKey() { var b = new Uint8Array(16); crypto.getRandomValues(b); return Array.from(b, function (x) { return (x + 256).toString(16).slice(1); }).join(''); }
   function send(key, order) { clearTimeout(timer); return ask('/v1/list', 'PUT', { key: key, order: order }); }
   function sendSoon(key, order, done) { clearTimeout(timer); timer = setTimeout(function () { send(key, order).then(function () { done(true); }, function () { done(false); }); }, 8000); }
+  function stop() { clearTimeout(timer); }
   function takeOut(key) { clearTimeout(timer); return ask('/v1/list', 'DELETE', { key: key }); }
   /* takes */
   function takes(i) { return url ? ask('/v1/takes' + (i === undefined ? '' : '?title=' + i), 'GET').then(function (d) { return Array.isArray(d && d.takes) ? d.takes : []; }) : Promise.resolve([]); }
@@ -1336,7 +1491,7 @@ var Crowd = (function () {
   function dropTake(key, i) { return ask('/v1/take', 'DELETE', { key: key, title: i }); }
   function agree(key, id, on) { return ask('/v1/agree', 'PUT', { key: key, id: id, on: on }); }
   function report(key, id) { return ask('/v1/report', 'PUT', { key: key, id: id }); }
-  return { takes: takes, putTake: putTake, dropTake: dropTake, agree: agree, report: report, on: !!url, state: function () { return state; }, people: function () { return data ? +data.people || 0 : 0; }, load: load, title: title, newKey: newKey, send: send, sendSoon: sendSoon, takeOut: takeOut };
+  return { takes: takes, putTake: putTake, dropTake: dropTake, agree: agree, report: report, on: !!url, state: function () { return state; }, people: function () { return data ? +data.people || 0 : 0; }, stop: stop, load: load, title: title, newKey: newKey, send: send, sendSoon: sendSoon, takeOut: takeOut };
 })();
 
 /* ---------- meta ---------- */
@@ -1556,6 +1711,7 @@ function L(){ return S.lists.find(l=>l.id===S.active) || null; }
 function completedListsA(){ return S.lists.filter(l=>l.final && l.final.length>1); }
 function unionSeen(){ const u = new Set(); S.lists.forEach(l=>{ if(l.final || l.rank || l.tierQueue) l.seen.forEach(i=>u.add(i)); }); return u; }
 function save(){
+  Sync.join();
   S.updatedAt = Date.now();
   Tally.look(); shareWithCrowd();
   if(!PERSIST && !warned){ warned = true; setTimeout(()=>toast('Saving is blocked in this browser. Open the site in Safari or Chrome to keep your progress.'), 300); }
@@ -1564,6 +1720,7 @@ function save(){
     const j = JSON.stringify(S);
     localStorage.setItem(KEY, j);
     if(++saveN % 20 === 0) localStorage.setItem(KEY+'.bak', j);
+    Sync.changed(j);
   }
   catch(e){ PERSIST=false; if(!warned){ warned=true; toast('Saving is blocked in this browser. Open the site in Safari or Chrome to keep your progress.'); } }
 }
@@ -1571,7 +1728,7 @@ if(justMigrated) setTimeout(save);
 // two tabs open: take over what the other one saved
 window.addEventListener('storage', e=>{
   if(e.key!==KEY || !e.newValue) return;
-  try{ const mine = S.active; S = Core.cleanState(JSON.parse(e.newValue)); if(S.lists.some(l=>l.id===mine)) S.active = mine; }catch(x){ return; }
+  try{ const mine = S.active; S = Core.cleanState(JSON.parse(e.newValue)); if(S.lists.some(l=>l.id===mine)) S.active = mine; Sync.seen(e.newValue); }catch(x){ return; }
   if(CUR!=='pick' && !$('#modal-wrap').classList.contains('show')) redraw();
 });
 
@@ -1642,9 +1799,9 @@ const ICON = {
   up:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg>',
   down:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10l6 6 6-6"/></svg>'
 };
-const SCREENS = ['home','pick','tiers','rank','results','compare','board','title','everyone','about','versus'];
+const SCREENS = ['home','pick','tiers','rank','results','compare','board','title','everyone','about','versus','sync'];
 let CUR = 'home', ARG;
-const RENDER = ()=>({home:renderHome, pick:renderPick, tiers:renderTiers, rank:renderRank, results:renderResults, compare:renderCompare, board:renderBoard, title:renderTitle, everyone:renderEveryone, about:renderAbout, versus:renderVersus});
+const RENDER = ()=>({home:renderHome, pick:renderPick, tiers:renderTiers, rank:renderRank, results:renderResults, compare:renderCompare, board:renderBoard, title:renderTitle, everyone:renderEveryone, about:renderAbout, versus:renderVersus, sync:()=>Sync.render()});
 let FROM_BACK = false;
 function show(name, arg){
   // each screen is a browser-history step, so the phone's Back button moves inside the app
@@ -1712,7 +1869,7 @@ function renderHome(){
           <button class="icon-btn" data-unfriend="${i}" aria-label="Remove ${esc(f.name)}’s list">${ICON.del}</button></div>
         <div class="lc-actions"><button class="btn small ghost" data-friend="${i}">See full list</button></div>
       </div>`).join('')}</div>` : '';
-  const foot = `<div class="home-foot"><span>Saved in this browser only.</span>
+  const foot = `<div class="home-foot">${Sync.footHTML()}
       <button class="link" id="btn-export">Copy a backup</button><button class="link" id="btn-import">Restore a backup</button>
       <button class="link" id="btn-colours">Colours</button><button class="link" data-nav="about">About</button><span>Unofficial fan site.</span></div>`;
 
@@ -1725,7 +1882,7 @@ function renderHome(){
       <button class="btn small" id="btn-add">New list</button></div>
       <div class="wall" aria-hidden="true"><div class="wall-in" id="wall"></div></div>
     </div>
-    <div class="lists-grid" id="lists-grid"></div>
+    ${Sync.homeHTML()}<div class="lists-grid" id="lists-grid"></div>
     ${friends}${foot}` : `
     <div class="field intro">
       <div class="intro-copy">
@@ -1736,6 +1893,7 @@ function renderHome(){
           <input id="inp-name" class="inp" maxlength="18" autocomplete="given-name" placeholder="So friends know whose list it is" value="${esc(S.name)}">
           <button class="btn" id="btn-newlist">Make my first list</button>
           <button class="link" data-nav="compare">I have a friend’s link</button>
+          ${Sync.firstHTML()}
         </div>
       </div>
       <div class="wall" aria-hidden="true"><div class="wall-in" id="wall"></div></div>
@@ -1789,14 +1947,14 @@ function removeFriend(i, redraw){
   toast(`Removed ${f.name}’s list`, { label:'Undo', fn:()=>{ S.friends.splice(i,0,f); save(); redraw(); } });
 }
 function importSaveModal(){
-  modal('Restore a backup', `<div style="margin-bottom:12px">Paste the backup code you copied.${S.lists.length ? ' <b>It replaces the lists on this device.</b>' : ''}</div><input id="imp-inp" class="inp" aria-label="Backup code" placeholder="MRSAVE2.…">`, [{label:'Cancel',cls:'minibtn'}]);
+  modal('Restore a backup', `<div style="margin-bottom:12px">Paste the backup code you copied.${S.lists.length ? Sync.on() ? ' Its lists are added to yours, on every device.' : ' <b>It replaces the lists on this device.</b>' : ''}</div><input id="imp-inp" class="inp" aria-label="Backup code" placeholder="MRSAVE2.…">`, [{label:'Cancel',cls:'minibtn'}]);
   const b = el('button','btn small','Restore');
   b.onclick = ()=>{
     const v = ($('#imp-inp').value||'').trim();
     try{
       const obj = Core.decodeBackup(v);
       BROKEN = null; PERSIST = true;
-      S = obj; Tally.settle(); save(); closeModal(); toast('Backup restored'); show('home');
+      S = Sync.on() ? Core.merge(null, S, { ...obj, srev:undefined }).state : obj; Tally.settle(); save(); closeModal(); toast('Backup restored'); show('home');
     }catch(e){ toast('That code didn’t work. Check that you copied all of it.'); }
   };
   $('#modal-btns').appendChild(b); $('#imp-inp').focus();
@@ -1817,7 +1975,7 @@ function openNewListModal(){
   });
 }
 function renameList(l){
-  modal('Rename list', '<input id="rn-inp" class="inp" maxlength="30" aria-label="List name">', [{label:'Cancel',cls:'minibtn'},{label:'Save',fn:()=>{ const v = inp.value.trim(); if(v) l.title = v; save(); renderHome(); }}]);
+  modal('Rename list', '<input id="rn-inp" class="inp" maxlength="30" aria-label="List name">', [{label:'Cancel',cls:'minibtn'},{label:'Save',fn:()=>{ const v = inp.value.trim(), x = S.lists.find(y=>y.id===l.id); if(v && x) x.title = v; save(); renderHome(); }}]);
   const inp = $('#rn-inp'); inp.value = l.title; inp.focus(); inp.select();
   inp.addEventListener('keydown', e=>{ if(e.key==='Enter') $('#modal-btns').lastElementChild.click(); });
 }
@@ -1825,7 +1983,7 @@ function confirmDeleteList(l){
   modal(`Delete “${l.title}”?`, 'The list and its ranking are removed. Your other lists stay.', [
     {label:'Cancel', cls:'minibtn'},
     {label:'Delete', fn:()=>{
-      const at = S.lists.indexOf(l);
+      const at = S.lists.findIndex(x=>x.id===l.id); if(at<0) return show('home'); l = S.lists[at];
       S.lists.splice(at,1);
       if(S.active===l.id) S.active = S.lists.length ? S.lists[0].id : null;
       save(); show('home');
@@ -2993,7 +3151,8 @@ function openColours(){
 function renderAbout(){
   $('#scr-about').innerHTML = `<div class="field hero"><h1 class="h-disp">About</h1><p>Marvel Ranker is an unofficial fan site. It isn’t made, approved or paid for by Marvel or Disney.</p></div><div class="about">
     <h3>How ranking works</h3><p>Each title is compared with the middle of your list, then the middle of the half it lands in, until it has a place. It never asks what it can already work out.</p><p>Scores out of 10 come from a title’s place on your list alone. Tiers are your own call, and so are grades. Neither changes scores or order. Lock a list to keep its order as it is.</p>
-    <h3>What is kept, and where</h3><p>Your lists are saved in this browser. There is no account and there are no ads. Copy a backup to move them to another device.</p><p>A share link holds the list itself, your grades and takes for it, and the name you typed. It isn’t stored anywhere, but anyone with the link can read it.</p>${Preview.url ? '<p>The first part of a share link holds your name, your top three and how many titles you ranked. Our preview service reads that part to show a preview in a chat or a post, and does not keep it. Your full list, grades and takes come after the # in the link, and browsers don’t send that part to any server. Anyone you send the link to can pass it on, and a chat app may keep the preview it made. To share without this, use a picture or text.</p>' : ''}
+    <h3>What is kept, and where</h3><p>Your lists are saved in this browser. There are no ads. Copy a backup to move them by hand.</p>
+    <p>If you choose “Keep them on every device”, your name, lists, grades, takes and friends’ lists are also stored for your other devices. They are scrambled in your browser first, with a key that only your passkey or private link holds, so nobody else can read them. There is no email and no password. To stop misuse, your connection is remembered in scrambled form until the end of the day when you first store them. “Delete the stored copy” deletes it, and a copy no device has opened for 18 months is deleted by itself. If you lose every device, your passkey and your private link, nobody can get the stored copy back for you.</p><p>A share link holds the list itself, your grades and takes for it, and the name you typed. It isn’t stored anywhere, but anyone with the link can read it.</p>${Preview.url ? '<p>The first part of a share link holds your name, your top three and how many titles you ranked. Our preview service reads that part to show a preview in a chat or a post, and does not keep it. Your full list, grades and takes come after the # in the link, and browsers don’t send that part to any server. Anyone you send the link to can pass it on, and a chat app may keep the preview it made. To share without this, use a picture or text.</p>' : ''}
     <p>${Crowd.on ? 'If you press “Count my list”, on a finished list or on the Global page, the order of that one list is sent and stored with a random code, never your name. When you change the list, the new order replaces it. Another list is sent only if you press again. To stop misuse, your connection is remembered in scrambled form until the end of the day. “Take my list out” deletes the list, and a list nobody has touched for 18 months is deleted by itself. A take is sent only when you post it, with your name, rank and grade. Removing it deletes it, and anyone can report one.' : 'The global ranking isn’t open yet, so nothing you rank leaves this browser unless you share it.'}</p>
     ${Tally.aboutHTML()}
     <h3>Posters</h3><p>Posters belong to their studios and are shown to help you recognise a title. They load from the sites that host them, which can see that your browser asked for a picture. If one can’t load, the site draws its own cover.${Preview.url ? ' The picture in a shared link’s preview uses small copies kept with this site.' : ''}</p>
@@ -3088,13 +3247,20 @@ function bindTakes(root){
   root.querySelectorAll('[data-agree]').forEach(b=>b.onclick = ()=>agreeTake(b));
   root.querySelectorAll('[data-report]').forEach(b=>b.onclick = ()=>reportTake(b.dataset.report));
   root.querySelectorAll('[data-write]').forEach(b=>b.onclick = ()=>openTake(+b.dataset.write));
+  root.querySelectorAll('[data-aside]').forEach(b=>b.onclick = ()=>{ const [i,n,x] = b.dataset.aside.split('.'); settleAside(+i, +n, !!x); });
   root.querySelectorAll('[data-untake]').forEach(b=>b.onclick = ()=>removeTake(+b.dataset.untake));
   root.querySelectorAll('[data-post]').forEach(b=>b.onclick = ()=>postTake(+b.dataset.post));
 }
 function myTakeHTML(i){
   const t = S.takes[i], p = placeOf(i); if(!t || !p) return '';
   return takeHTML({ name:S.name || 'You', rank:p.rank, of:p.of, grade:S.grades[i], text:t.t,
-    foot:`<button class="link" data-write="${i}">Edit</button><button class="link" data-untake="${i}">Remove</button>${Crowd.on ? (t.id ? '<span>Posted for everyone</span>' : `<button class="link" data-post="${i}">Post it for everyone</button>`) : ''}` });
+    foot:`<button class="link" data-write="${i}">Edit</button><button class="link" data-untake="${i}">Remove</button>${Crowd.on ? (t.id ? '<span>Posted for everyone</span>' : `<button class="link" data-post="${i}">Post it for everyone</button>`) : ''}` }) + ((S.aside && S.aside[i]) || []).map((x,n)=>takeHTML({ name:'Your words from another device', text:x.t, foot:`<button class="link" data-aside="${i}.${n}">Use these</button><button class="link" data-aside="${i}.${n}.x">Remove</button>` })).join('');
+}
+function settleAside(i, n, drop){
+  const a = S.aside && S.aside[i], x = a && a[n]; if(!x) return; const was = S.takes[i];
+  a.splice(n,1); if(!drop){ if(was) a.push({ t:was.t, at:was.at }); S.takes[i] = { ...was, t:x.t, at:Date.now() }; }
+  if(!a.length) delete S.aside[i]; if(!Object.keys(S.aside).length) delete S.aside;
+  save(); redraw(); if(!drop && was && was.id) postTake(i);
 }
 function othersTakeHTML(t){
   const on = S.agreed.includes(t.id), n = Math.max(0, (+t.agrees||0));
@@ -3128,7 +3294,7 @@ function openTake(i){
   };
   const keep = post=>{
     const t = Core.cleanTake(ta.value), was = S.takes[i]; if(!t) return toast('Write something first.');
-    S.takes[i] = { t, at:Date.now(), ...(was && was.id ? { id:was.id } : {}) }; save(); closeModal(); redraw();
+    S.takes[i] = { t, at:Date.now(), ...(was && was.id ? { id:was.id, ...(was.k ? { k:was.k } : {}) } : {}) }; save(); closeModal(); redraw();
     if(post || (was && was.id)) postTake(i); else toast(was ? 'Take changed' : 'Take saved', { label:'Undo', fn:()=>{ if(was) S.takes[i] = was; else delete S.takes[i]; save(); redraw(); } });
   };
   sv.onclick = ()=>keep(false);
@@ -3139,14 +3305,14 @@ function crowdKey(){ if(!S.crowd) S.crowd = { on:false, key:Crowd.newKey() }; if
 function postTake(i){
   if(!S.name) return askName(()=>S.name && postTake(i));
   const p = placeOf(i), t = S.takes[i]; if(!p || !t) return;
-  Crowd.putTake({ key:crowdKey(), title:i, text:t.t, name:S.name, rank:p.rank, of:p.of, grade:S.grades[i]===undefined ? null : S.grades[i] }).then(r=>{ if(S.takes[i]) S.takes[i].id = r.id; save(); redraw(); toast('Posted for everyone'); },
+  Crowd.putTake({ key:t.k || crowdKey(), title:i, text:t.t, name:S.name, rank:p.rank, of:p.of, grade:S.grades[i]===undefined ? null : S.grades[i] }).then(r=>{ if(S.takes[i]) S.takes[i].id = r.id; save(); redraw(); toast('Posted for everyone'); },
     e=>toast(e && e.status===429 ? 'That’s a lot of takes for one day. Try again tomorrow.' : e && e.status===422 ? 'Takes can’t have links in them. It’s still saved here.' : e && e.status===403 ? 'Posting is off for you. Your take is still saved here.' : 'Couldn’t post it. It’s still saved here.'));
 }
 function removeTake(i){
   const was = S.takes[i]; if(!was) return;
   const gone = ()=>{ delete S.takes[i]; save(); redraw(); toast('Take removed', { label:'Undo', fn:()=>{ S.takes[i] = { t:was.t, at:was.at }; save(); redraw(); } }); };
   if(!was.id) return gone();
-  Crowd.dropTake(crowdKey(), i).then(gone, ()=>toast('Couldn’t take it down. Try again.'));
+  Crowd.dropTake(was.k || crowdKey(), i).then(gone, ()=>toast('Couldn’t take it down. Try again.'));
 }
 function agreeTake(b){
   const id = b.dataset.agree, on = !S.agreed.includes(id), n = Math.max(0, +b.dataset.n + (on?1:-1));
@@ -3360,8 +3526,291 @@ document.addEventListener('keydown', e=>{
   }
 });
 
+/* A QR code as an SVG path. Byte mode, medium error correction, sizes 4 and 6, which is all a sign-in link needs. */
+function qrSVG(text){
+  const data = [...new TextEncoder().encode(text)], V = [[62,33,2,32,18,26],[106,41,4,27,16,34]].find(v=>data.length<=v[0]); if(!V) return '';
+  const [,n,blocks,size,ec,al] = V, bits = [0,1,0,0], add = (v,l)=>{ for(let i=l-1;i>=0;i--) bits.push(v>>i&1); };
+  add(data.length,8); data.forEach(b=>add(b,8)); add(0, Math.min(4, blocks*size*8-bits.length)); while(bits.length%8) bits.push(0);
+  const bytes = []; for(let i=0;i<bits.length;i+=8) bytes.push(parseInt(bits.slice(i,i+8).join(''),2));
+  for(let p=0; bytes.length<blocks*size; p++) bytes.push(p%2?17:236);
+  const EXP = [1], LOG = {1:0}; for(let i=1;i<255;i++){ let x = EXP[i-1]*2; if(x>255) x ^= 285; EXP[i] = x; LOG[x] = i; }
+  const mul = (a,b)=>a&&b ? EXP[(LOG[a]+LOG[b])%255] : 0;
+  let gen = [1]; for(let i=0;i<ec;i++){ const g = [...gen,0]; gen.forEach((c,k)=>{ g[k+1] ^= mul(c,EXP[i]); }); gen = g; }
+  const D = [], E = [];
+  for(let b=0;b<blocks;b++){ const d = bytes.slice(b*size,(b+1)*size), r = [...d,...Array(ec).fill(0)]; for(let i=0;i<size;i++){ const f = r[i]; if(f) gen.forEach((c,k)=>{ r[i+k] ^= mul(c,f); }); } D.push(d); E.push(r.slice(size)); }
+  const out = []; for(let i=0;i<size;i++) D.forEach(d=>out.push(d[i])); for(let i=0;i<ec;i++) E.forEach(e=>out.push(e[i]));
+  const stream = out.flatMap(b=>[7,6,5,4,3,2,1,0].map(i=>b>>i&1));
+  const M = Array.from({length:n},()=>Array(n).fill(null)), set = (y,x,v)=>{ if(y>=0&&x>=0&&y<n&&x<n) M[y][x] = v; };
+  [[0,0],[0,n-7],[n-7,0]].forEach(([y,x])=>{ for(let a=-1;a<8;a++) for(let b=-1;b<8;b++) set(y+a,x+b, a>=0&&a<7&&b>=0&&b<7&&(a%6===0||b%6===0||(a>1&&a<5&&b>1&&b<5)) ? 1 : 0); });
+  for(let a=-2;a<3;a++) for(let b=-2;b<3;b++) set(al+a, al+b, Math.max(Math.abs(a),Math.abs(b))!==1 ? 1 : 0);
+  for(let i=8;i<n-8;i++){ M[6][i] = M[i][6] = i%2 ? 0 : 1; }
+  const F = []; for(let i=0;i<8;i++){ F.push([8,i],[i,8],[8,n-1-i],[n-1-i,8]); } F.push([8,8]); F.forEach(([y,x])=>{ if(M[y][x]===null) M[y][x] = 0; });
+  const fixed = M.map(r=>r.map(v=>v!==null)); let k = 0;
+  for(let x=n-1,upw=true; x>0; x-=2,upw=!upw){ if(x===6) x--; for(let i=0;i<n;i++) for(const c of [x,x-1]){ const y = upw?n-1-i:i; if(!fixed[y][c]) M[y][c] = stream[k++]||0; } }
+  const MASK = [(y,x)=>(y+x)%2,(y)=>y%2,(y,x)=>x%3,(y,x)=>(y+x)%3,(y,x)=>((y>>1)+Math.floor(x/3))%2,(y,x)=>y*x%2+y*x%3,(y,x)=>(y*x%2+y*x%3)%2,(y,x)=>((y+x)%2+y*x%3)%2];
+  const make = m=>{
+    const Q = M.map((r,y)=>r.map((v,x)=>fixed[y][x]?v:v^(MASK[m](y,x)===0?1:0))), f5 = m; let r = f5<<10; for(let i=14;i>9;i--) if(r>>i&1) r ^= 1335<<(i-10); const f = (f5<<10|r)^21522, bit = i=>f>>i&1;
+    for(let i=0;i<15;i++){ const a = i<6?[i,8]:i<8?[i+1,8]:[n-15+i,8], b = i<8?[8,n-1-i]:i<9?[8,7]:[8,14-i]; Q[a[0]][a[1]] = bit(i); Q[b[0]][b[1]] = bit(i); }
+    Q[n-8][8] = 1; return Q;
+  };
+  const cost = Q=>{
+    let p = 0, dark = 0; const lines = [...Q, ...Q[0].map((_,x)=>Q.map(r=>r[x]))];
+    lines.forEach(l=>{ const s = l.join(''); (s.match(/0{5,}|1{5,}/g)||[]).forEach(r=>{ p += r.length-2; }); for(let i=0;i<n-10;i++){ const t = s.substr(i,11); if(t==='10111010000'||t==='00001011101') p += 40; } });
+    for(let y=0;y<n;y++) for(let x=0;x<n;x++){ dark += Q[y][x]; if(y&&x&&Q[y][x]===Q[y-1][x]&&Q[y][x]===Q[y][x-1]&&Q[y][x]===Q[y-1][x-1]) p += 3; }
+    return p + Math.floor(Math.abs(dark*20/(n*n)-10))*10;
+  };
+  const best = [0,1,2,3,4,5,6,7].map(make).reduce((a,b)=>cost(b)<cost(a)?b:a);
+  const d = best.map((r,y)=>r.map((v,x)=>v?`M${x+4} ${y+4}h1v1h-1z`:'').join('')).join('');
+  return `<svg class="qr" viewBox="0 0 ${n+8} ${n+8}" role="img" aria-label="QR code of your private link" shape-rendering="crispEdges"><rect width="${n+8}" height="${n+8}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+
+/* ============================================================
+   ADDED: the same lists on every device
+   One random secret per person opens their save. It travels in a passkey (Face ID, fingerprint or PIN), or in a private link.
+   Two keys are made from it here: one names the save at the service, the other seals it, so the service can't read it.
+   ============================================================ */
+const Sync = (function(){
+  const BOX = 'marvelRankerSync', BASE = 'marvelRankerSyncBase', url = String(MR_CONFIG.communityUrl || '').replace(/\/+$/, ''), can = !!(url && window.crypto && crypto.subtle && window.CompressionStream && window.DecompressionStream);
+  let me = null, keys = null, seen = null, state = 'idle', going = null, again = 0, timer = 0, since = 0, last = 0, tried = 0, fails = 0, sentAt = 0, held = 0;
+  const hexOf = b=>[...b].map(x=>(x+256).toString(16).slice(1)).join(''), unhex = s=>Uint8Array.from(s.match(/../g), x=>parseInt(x,16)), u8 = s=>new TextEncoder().encode(s);
+  const get = k=>{ try{ return localStorage.getItem(k); }catch(e){ return null; } }, wait = ms=>new Promise(r=>setTimeout(r,ms));
+  function readMe(){ try{ const m = JSON.parse(get(BOX)); return m && /^[0-9a-f]{32}$/.test(m.s) ? m : null; }catch(e){ return null; } }
+  function keepMe(){ localStorage.setItem(BOX, JSON.stringify(me)); }
+
+  /* ---------- keys and the sealed envelope ---------- */
+  async function keysOf(s){
+    const root = await crypto.subtle.importKey('raw', unhex(s), 'HKDF', false, ['deriveBits','deriveKey']), how = info=>({ name:'HKDF', hash:'SHA-256', salt:u8('marvelranker.com'), info:u8(info) });
+    return { s, name:hexOf(new Uint8Array(await crypto.subtle.deriveBits(how('name of the save'), root, 128))), seal:await crypto.subtle.deriveKey(how('seal of the save'), root, { name:'AES-GCM', length:256 }, false, ['encrypt','decrypt']) };
+  }
+  const myKeys = async ()=>{ const s = me.s; if(!keys || keys.s!==s) keys = await keysOf(s); return keys; };
+  async function through(bytes, stream, max){
+    const r = new Blob([bytes]).stream().pipeThrough(stream).getReader(), out = []; let n = 0;
+    for(;;){ const { done, value } = await r.read(); if(done) break; n += value.length; if(n>max) throw new Error('too big'); out.push(value); }
+    const all = new Uint8Array(n); let p = 0; out.forEach(x=>{ all.set(x,p); p += x.length; }); return all;
+  }
+  // n: how many titles this page knows. born: which start of the save this is. id: this version, h: the versions it grew from
+  async function seal(k, save, born, id, h){
+    const body = await through(u8(JSON.stringify({ n:CATALOG.length, born, id, h, s:save })), new CompressionStream('gzip'), 1e7), head = Uint8Array.from([1,1]), iv = crypto.getRandomValues(new Uint8Array(12));
+    const box = new Uint8Array(await crypto.subtle.encrypt({ name:'AES-GCM', iv, additionalData:head }, k.seal, body)), all = new Uint8Array(14+box.length); all.set(head); all.set(iv,2); all.set(box,14); return Core.b64encode(all);
+  }
+  async function unseal(k, data){
+    const b = Core.b64decode(data); if(b[0]!==1 || b[1]!==1) throw new Error('newer');
+    const p = new Uint8Array(await crypto.subtle.decrypt({ name:'AES-GCM', iv:b.slice(2,14), additionalData:b.slice(0,2) }, k.seal, b.slice(14))), o = JSON.parse(new TextDecoder().decode(await through(p, new DecompressionStream('gzip'), 1e7)));
+    if(o.n>CATALOG.length) throw new Error('newer');   // a page from before a title was added would drop that title
+    return { s:Core.syncCopy({ ...o.s, v:2 }), born:String(o.born), id:String(o.id), h:Array.isArray(o.h) ? o.h.map(String).slice(-12) : [] };
+  }
+  async function ask(k, body, leaving){
+    const text = JSON.stringify({ key:k.name, ...body }), stop = new AbortController(), t = setTimeout(()=>stop.abort(), 20000);
+    try{ // plain text needs no permission round first, which halves the requests
+      const r = await fetch(url+'/v1/sync', { method:'POST', body:text, headers:{ 'Content-Type':'text/plain' }, signal:stop.signal, credentials:'omit', referrerPolicy:'no-referrer', cache:'no-store', keepalive:!!leaving && text.length<60000 });
+      if(!r.ok && r.status!==409){ const e = new Error('answer '+r.status); e.status = r.status; throw e; }
+      const a = await r.json(); a.old = r.status===409; return a;
+    } finally { clearTimeout(t); }
+  }
+
+  /* ---------- this browser's copy, and the copy it last had in common with the service ---------- */
+  const newId = ()=>hexOf(crypto.getRandomValues(new Uint8Array(8)));
+  const readBase = ()=>{ try{ const b = JSON.parse(get(BASE)); return b && b.a===Core.tag(me.s) ? b : null; }catch(e){ return null; } };
+  const writeBase = b=>localStorage.setItem(BASE, JSON.stringify({ a:Core.tag(me.s), n:CATALOG.length, ...b }));
+  function forget(){ try{ localStorage.removeItem(BASE); }catch(e){} delete S.srev; delete S.stry; }
+  // a save put back from an older copy doesn't grow from the base, and then nothing in it counts as deleted
+  const common = ()=>{ const b = readBase(); return b && b.rev && !me.fresh && S.srev===b.rev ? b : null; };
+  // a save that went out but got no answer is common ground too, once the service's copy turns out to have grown from it
+  function ground(got){
+    const b = readBase(); if(!b || b.born!==got.born) return null;                      // deleted and started again: nothing in common
+    if(b.sent && S.stry===b.tried && [...got.h, got.id].includes(b.tried)) return b.sent;
+    return common() ? b.snap : null;
+  }
+  function put(){ const j = JSON.stringify(S); localStorage.setItem(KEY, j); seen = j; }
+  // another tab saved since this one last looked: join the two instead of writing over it
+  function join(){
+    if(!me || BROKEN) return; const disk = get(KEY); if(disk===null && seen!==null && !get(BOX)) return off();
+    S.sn = CATALOG.length; if(disk===null || seen===null || disk===seen) return;
+    let was, now; try{ was = Core.cleanState(JSON.parse(seen)); now = Core.cleanState(JSON.parse(disk)); }catch(e){ return; }
+    if(older(now)) was = null; const r = Core.merge(was, S, now).state; r.srev = now.srev; r.stry = now.stry; r.sn = CATALOG.length; S = r; seen = disk; if(typeof Tally==='object') Tally.settle();
+  }
+  // saved by a page that knows fewer titles than the one that wrote the base, so a title missing from it was never taken off
+  function older(s){ const b = readBase(); if(!(b && b.n>s.sn)) return false; try{ localStorage.removeItem(BASE); }catch(e){} return true; }
+  function off(){ me = null; keys = null; clearTimeout(held); held = 0; clearTimeout(timer); timer = 0; S = blankState(); seen = null; if(!$('#modal-wrap').classList.contains('show')) show('home'); }
+  // screens hold on to the list they show, so wait until nobody is in the middle of something
+  const free = ()=>!$('#modal-wrap').classList.contains('show') && !document.body.classList.contains('dragging-now') && CUR!=='pick' && !LOCK && !document.querySelector('.row.dragging,.held') &&
+    !(document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) && !($('#toast').classList.contains('show') && $('#toast button'));
+  function apply(rev, got){
+    join(); const theirs = got.s, base = ground(got); const mine = Core.cleanState(Core.clone(S)), open = L(), r = Core.merge(base, S, theirs), changed = Core.syncSig(mine)!==Core.syncSig(Core.cleanState(Core.clone(r.state)));
+    S = r.state; S.srev = rev; delete S.stry; if(me.fresh){ delete me.fresh; keepMe(); } writeBase({ rev, snap:theirs, born:got.born, id:got.id, h:got.h }); Crowd.stop(); if(typeof Tally==='object') Tally.settle(); checkHist = checkHist.filter(l=>S.lists.some(x=>x.id===l.id) && L()===open); save();
+    if(changed && !(['rank','tiers'].includes(CUR) && L()===open) && CUR!=='pick') redraw();
+    if(r.twice.length) toast(`“${r.twice[0].title}” changed on two devices, so both versions are kept.`);
+  }
+
+  /* ---------- the round: fetch what is new, join, send what is new here ---------- */
+  async function round(pull, leaving, force){
+    me = readMe() || me; const who = me.s, k = await myKeys(), gone = ()=>!me || me.s!==who;
+    const b0 = readBase(); if(b0 && b0.n>CATALOG.length) throw new Error('newer');
+    const take = async a=>{
+      if(a.none){ if(me.fresh) return; throw Object.assign(new Error('gone'), { gone:true }); }
+      if(a.same) return; const got = await unseal(k, a.data); if(gone()) return;
+      if(!force && !free()) throw Object.assign(new Error('held'), { held:true });
+      apply(a.rev, got);
+    };
+    // a send that got no answer is settled before the next one
+    if(pull || S.stry){ const b = common(); await take(await ask(k, { do:'get', have:b ? b.rev : '' })); }
+    for(let go=0; !gone(); go++){
+      if(go===5) throw new Error('not settled'); join(); const b = common(), mine = Core.syncCopy(S); if(b && Core.syncSig(b.snap)===Core.syncSig(mine)) break;
+      if(!b && !me.fresh){ await take(await ask(k, { do:'get', have:'' })); continue; }
+      const born = b ? b.born : (readBase()||{}).born || newId(), id = newId(), h = b ? [...b.h, b.id].slice(-12) : [], data = await seal(k, mine, born, id, h); if(gone()) return;
+      writeBase({ rev:b ? b.rev : '', snap:b ? b.snap : null, born, id:b ? b.id : '', h:b ? b.h : [], sent:mine, tried:id }); join(); S.stry = id; put(); sentAt = Date.now();
+      const a = await ask(k, { do:'put', rev:b ? b.rev : '', data }, leaving); if(gone()) return;
+      if(a.old || a.none){ if(a.none) delete me.fresh; await take(a); continue; }
+      writeBase({ rev:a.rev, snap:mine, born, id, h }); join(); S.srev = a.rev; delete S.stry; put(); if(me.fresh){ delete me.fresh; keepMe(); }
+    }
+    if(!gone()) await tidy();
+  }
+  // a code from before two devices were joined: take its counted list and its posted takes out of the community pages
+  async function tidy(){
+    for(const o of [...(S.crowdOld||[])]) try{
+      if(o.on && !(S.crowd && S.crowd.on && S.crowd.key===o.key)) await Crowd.takeOut(o.key); for(const i of o.takes||[]) await Crowd.dropTake(o.key, i);
+      S.crowdOld = (S.crowdOld||[]).filter(x=>x.key!==o.key); if(!S.crowdOld.length) delete S.crowdOld; save();
+    }catch(e){ return; }
+  }
+  const locked = f=>navigator.locks ? navigator.locks.request(BOX, f) : f();
+  function run(pull, leaving, force){
+    if(!me || BROKEN || !PERSIST) return Promise.resolve(false); clearTimeout(held); held = 0;
+    if(going){ again = Math.max(again, pull?2:1); return going; }
+    clearTimeout(timer); timer = 0; since = 0; state = 'busy'; tried = Date.now(); mark();
+    going = locked(()=>me ? round(pull, leaving, force) : null).then(()=>{ state = 'ok'; fails = 0; last = Date.now(); return true; }, e=>{ failed(e); return false; })
+      .finally(()=>{ going = null; mark(); if(again && me && state==='ok'){ const p = again>1; again = 0; run(p); } else again = 0; });
+    return going;
+  }
+  function failed(e){
+    if(!me) return; if(e.held){ state = 'held'; return whenFree(); } if(e.gone){ leave(); forget(); if(!BROKEN) put(); return calm(()=>modal('Signed out', 'The copy stored for your other devices was deleted, so this browser is on its own again. Your lists are still here.', [{label:'OK'}])); }
+    state = e.message==='newer' ? 'newer' : e.status===413 ? 'big' : e.status===429 || e.status===507 ? 'full' : 'waiting';
+    if(state==='full') return later(36e5);
+    if(state==='waiting' && navigator.onLine!==false) later(Math.min(600, 20*2**fails++)*1000);
+  }
+  function later(ms){ clearTimeout(timer); timer = setTimeout(()=>run(true), ms); }
+  // news waits outside the round, so other tabs carry on, and is fetched once nobody is in the middle of something
+  const calm = f=>free() ? f() : setTimeout(()=>calm(f), 700);
+  function whenFree(){ clearTimeout(held); held = setTimeout(()=>free() ? run(true) : whenFree(), 700); }
+  // changes go out a few seconds after the last one, and not more than twice a minute
+  function changed(j){
+    seen = j; if(!me || held || state==='newer' || state==='full') return; const now = Date.now(); if(!since) since = now;
+    clearTimeout(timer); timer = setTimeout(()=>run(false), Math.max(sentAt+30000-now, Math.min(6000, since+45000-now), 0));
+  }
+  function wake(old){
+    const m = readMe(); if((m && m.s)!==(me && me.s)){ if(!m && get(KEY)===null) off(); else { me = m; keys = null; state = 'idle'; if(!$('#modal-wrap').classList.contains('show') && CUR!=='pick') redraw(); } }
+    if(!me || BROKEN) return; const was = seen; join(); if(seen!==was && free()) redraw(); if(!going && !held && Date.now()-tried>(old||15000)) run(true);
+  }
+
+  /* ---------- signing in and out ---------- */
+  const pk = ()=>!!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
+  async function makePasskey(s){
+    const id = new Uint8Array(17); id[0] = 1; id.set(unhex(s), 1); const name = `${S.name ? S.name+'’s' : 'My'} lists, ${new Date().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})}`;
+    const c = await navigator.credentials.create({ publicKey:{ rp:{ name:'Marvel Ranker' }, user:{ id, name, displayName:name }, challenge:crypto.getRandomValues(new Uint8Array(32)), pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],
+      authenticatorSelection:{ residentKey:'required', requireResidentKey:true, userVerification:'preferred' }, attestation:'none', timeout:180000 } });
+    if(!c) throw new Error('no passkey'); return c.id;
+  }
+  async function readPasskey(){
+    const c = await navigator.credentials.get({ publicKey:{ challenge:crypto.getRandomValues(new Uint8Array(32)), userVerification:'preferred', timeout:180000 } }), h = c && c.response.userHandle && new Uint8Array(c.response.userHandle);
+    if(!h || h.length!==17 || h[0]!==1) throw new Error('not ours'); return { s:hexOf(h.slice(1)), cred:c.id };
+  }
+  function become(m){ me = m; if(m.fresh) forget(); keys = null; state = 'idle'; fails = 0; keepMe(); if(seen===null) save(); }
+  async function begin(withPasskey){
+    if(me || !ready()) return; const s = hexOf(crypto.getRandomValues(new Uint8Array(16))); let cred;
+    if(withPasskey) try{ cred = await makePasskey(s); }catch(e){
+      return modal('No passkey was made', 'You can try again, or use a private link instead. It works on every phone and computer.', [{label:'Cancel',cls:'minibtn'},{label:'Use a private link',fn:()=>begin(false)}]);
+    }
+    if(me) return; become({ s, cred, fresh:1 }); show('sync'); const ok = await run(false, false, true); redraw();
+    toast(ok ? 'Your lists are saved for your other devices.' : 'You’re signed in. Your lists get saved as soon as the connection is back.');
+  }
+  // found is { s, cred }; from a link or a code it is shown first, because a stranger's link would open a stranger's lists
+  async function enter(found, look){
+    if(!ready()) return; if(me && me.s===found.s){ show('sync'); return toast('This browser is already signed in.'); }
+    toast('Looking for your lists…'); let a, theirs = null;
+    try{ const k = await keysOf(found.s); a = await ask(k, { do:'get', have:'' }); if(!a.none) theirs = (await unseal(k, a.data)).s; }
+    catch(e){ return toast(e.message==='newer' ? 'This page is an older copy. Reload it, then sign in again.' : e.status===429 ? 'Too many tries from here today. Try again tomorrow.' : 'Couldn’t reach your lists. Check your connection and try again.'); }
+    hideToast();
+    const go = ()=>{ if(me) leave(); become({ s:found.s, cred:found.cred, ...(a.none ? { fresh:1 } : {}) }); const n = S.lists.length;
+      show('home'); run(true, false, true).then(ok=>{ if(!me) return; redraw(); toast(ok ? (a.none || !n ? 'Signed in. Your lists are here.' : 'Signed in. Your lists are together now.') : 'Signed in. Your lists show up as soon as the connection is back.'); }); };
+    const other = me ? ' This browser leaves the sign-in it has now, and its lists come along.' : '';
+    if(a.none) return modal('Nothing is stored there', `That sign-in has no lists any more.${S.lists.length ? ' You can start it again with the lists in this browser.' : ''}${other}`, [{label:'Cancel',cls:'minibtn'}, ...(S.lists.length ? [{label:'Start it again',fn:go}] : [])]);
+    if(!look && !me) return go();
+    const names = theirs.lists.slice(0,3).map(l=>`“${esc(l.title)}”`).join(', ')+(theirs.lists.length>3 ? ` and ${theirs.lists.length-3} more` : '');
+    modal(theirs.name ? `Sign in as ${theirs.name}?` : 'Sign in with this?', `It opens ${names || 'an empty save'}.${S.lists.length ? ' The lists in this browser are added to it.' : ''}${other} <b>Only go on if this is your own link.</b> Whoever has it sees and changes the same lists.`, [{label:'Cancel',cls:'minibtn'},{label:'Sign in',fn:go}]);
+  }
+  async function signIn(){ if(!ready()) return; let f; try{ f = await readPasskey(); }catch(e){ return askCode(e.message==='not ours' ? 'That passkey isn’t for this site’s lists.' : 'No passkey was used. If you set this up on another kind of device, use your private link instead.'); } return enter(f); }
+  function askCode(why){
+    modal('Use your private link', `<div style="margin-bottom:12px">${why ? why+' ' : ''}On the device that has your lists, press <b>Devices</b> at the bottom of your lists, then <b>Show my private link</b>. Scan the code with this phone’s camera, or paste the link here.</div><input id="sy-in" class="inp" aria-label="Private link or code" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Link or code">`, [{label:'Cancel',cls:'minibtn'}]);
+    const b = el('button','btn small','Sign in'), i = $('#sy-in'); b.onclick = ()=>{ const c = Core.readCode(i.value); if(!c) return toast('That link or code isn’t complete. Copy all of it and try again.'); closeModal(); enter({ s:hexOf(c) }, true); };
+    i.onkeydown = e=>{ if(e.key==='Enter') b.click(); }; $('#modal-btns').appendChild(b); i.focus();
+  }
+  function ready(){ if(BROKEN || !PERSIST){ toast('This browser can’t save anything right now, so it can’t sign in.'); return false; } return true; }
+  // the base stays with a kept copy, so signing in again later still knows what was deleted in between
+  function leave(){ me = null; keys = null; clearTimeout(held); held = 0; clearTimeout(timer); timer = 0; since = 0; again = 0; state = 'idle'; try{ localStorage.removeItem(BOX); }catch(e){} }
+  function signOut(){
+    modal('Sign out here?', 'Your other devices stay signed in. Keep a copy of your lists in this browser, or take them off it, for instance on a shared computer.', [{label:'Cancel',cls:'minibtn'},{label:'Take them off',cls:'minibtn danger',fn:wipe},{label:'Keep a copy',fn:()=>{ leave(); redraw(); toast('Signed out. A copy of your lists stays here.'); }}]);
+  }
+  async function wipe(){
+    toast('Saving your last changes first…'); if(going) await going; const ok = await run(true, false, true), b = me && common();
+    if(!me) return; if(!ok || !b || Core.syncSig(b.snap)!==Core.syncSig(Core.syncCopy(S))) return toast('Your last changes couldn’t be saved yet, so nothing was removed. Try again when you’re online.');
+    [KEY,KEY+'.bak',KEY+'.broken',KEY_V1,BASE].forEach(k=>localStorage.removeItem(k)); leave(); S = blankState(); seen = null; show('home'); toast('Signed out, and your lists are off this browser.');
+  }
+  function erase(){
+    modal('Delete the stored copy?', 'It is deleted for good, and every device is signed out. The lists already on your devices stay on them.', [{label:'Cancel',cls:'minibtn'},{label:'Delete it',fn:async ()=>{
+      try{ if(going) await going; if(!me) return; const cred = me.cred; await ask(await myKeys(), { do:'drop' }); leave(); forget(); save(); redraw();
+        if(cred && window.PublicKeyCredential && PublicKeyCredential.signalUnknownCredential) PublicKeyCredential.signalUnknownCredential({ rpId:location.hostname, credentialId:cred }).catch(()=>{});
+        toast('Deleted. Your lists are in this browser only.'); }catch(e){ toast('Couldn’t delete it. Try again.'); }
+    }}]);
+  }
+  const link = ()=>location.href.split(/[?#]/)[0].replace(/index\.html$/,'')+'#sync='+Core.writeCode(unhex(me.s));
+
+  /* ---------- what people see ---------- */
+  const ago = ()=>{ const m = Math.round((Date.now()-last)/6e4); return m<1 ? 'just now' : m<60 ? `${m} min ago` : `at ${new Date(last).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' })}`; };
+  const say = ()=>state==='ok' ? `Everything is saved. Last checked ${ago()}.` : state==='newer' ? 'This page is an older copy of the site. Reload it to keep your lists together.' : state==='big' ? 'You have more lists than the store can hold. They’re safe in this browser. Delete one or two you don’t need and the rest go out.' : state==='held' ? 'Another device made changes. They show up when you’re done with this step.' : state==='full' ? 'The store can’t take more changes right now. Your lists are safe in this browser, and it tries again later.' : state==='waiting' ? 'Waiting for a connection. Your changes are safe in this browser and go out later.' : 'Checking your lists…';
+  function mark(){ const p = $('#sy-say'); if(p && me) p.textContent = say(); const f = $('#sy-foot'); if(f && me) f.textContent = footText(); }
+  const footText = ()=>me ? (['waiting','full','big','newer'].includes(state) ? 'Saved here, not yet on your other devices.' : 'Saved on every device you sign in on.') : 'Saved in this browser only.';
+  function render(){
+    const root = $('#scr-sync'), has = pk(); let html;
+    if(!can) html = '<div class="card"><p>Signing in needs a newer browser. Copy a backup on the lists page to move your lists.</p></div>';
+    else if(!me) html = `
+      <div class="card"><h3>First time</h3><p>${has ? 'Your face, fingerprint or screen lock becomes the key to your lists.' : 'You get a private link that opens your lists on your other devices.'}</p><div class="btn-row"><button class="btn small" id="sy-new">Save my lists</button></div></div>
+      <div class="card"><h3>Already saved on another device</h3><p>${S.lists.length ? 'The lists in this browser are added to the ones you saved.' : 'Your lists show up here in a moment.'}</p><div class="btn-row">${has ? '<button class="btn small" id="sy-in-pk">Sign in</button>' : ''}<button class="${has ? 'link' : 'btn small'}" id="sy-in-code">Use a private link</button></div></div>`;
+    else html = `
+      <div class="card"><h3>Add another device</h3><p>${me.cred ? 'Open marvelranker.com there and press <b>Sign in</b>. If that device doesn’t have your passkeys, like a Windows computer next to an iPhone, use your private link.' : 'Open your private link there. Keep the link somewhere safe too, because it’s the only way back in if you lose this device.'}</p><div id="sy-link" class="btn-row"><button class="btn small" id="sy-show">Show my private link</button>${!me.cred && has ? '<button class="btn small ghost" id="sy-pk">Add face, fingerprint or PIN</button>' : ''}</div></div>
+      <div class="card"><h3>This device</h3><p>Changes you make offline go out when you’re back. If a list changed on two devices at once, you keep both versions.</p><div class="btn-row"><button class="btn small ghost" id="sy-now">Check now</button><button class="btn small ghost" id="sy-out">Sign out</button></div></div>
+      <div class="card"><h3>Delete the stored copy</h3><p>Your lists stay on your devices, and stop keeping up with each other.</p><div class="btn-row"><button class="minibtn danger" id="sy-del">Delete it</button></div></div>`;
+    root.innerHTML = `<div class="field hero"><h1 class="h-disp">Your lists on every device</h1><p${me ? ' id="sy-say" role="status"' : ''}>${me ? say() : 'Start on your phone and finish on your computer. It’s free, with no email and no password.'}</p></div><div class="sy">${html}</div>
+      <p class="compact-note sy-note">Your lists are scrambled in your browser before they are stored, so nobody else can read them, not even the person who runs this site. <button class="link" id="sy-about">What is kept</button></p>`;
+    const on = (id,f)=>{ const b = $(id); if(b) b.onclick = f; };
+    on('#sy-new', ()=>begin(has)); on('#sy-in-pk', signIn); on('#sy-in-code', ()=>askCode()); on('#sy-about', ()=>show('about')); on('#sy-out', signOut); on('#sy-del', erase);
+    on('#sy-now', async ()=>{ if(state==='newer') return location.reload(); const ok = await run(true); if(me) toast(ok ? 'Up to date' : say()); });
+    on('#sy-pk', async ()=>{ try{ me.cred = await makePasskey(me.s); keepMe(); render(); toast('Done. You can sign in with it from now on.'); }catch(e){ toast('No passkey was made.'); } });
+    on('#sy-show', ()=>{ const u = link(), box = $('#sy-link'); box.className = 'sy-link'; box.innerHTML = `${qrSVG(u)}<div><p>Scan this with the other device’s camera, or send yourself the link.</p><p><b>Anyone who has it can see and change your lists.</b></p><p class="sy-code">${u.split('=')[1]}</p><button class="btn small" id="sy-copy">Copy the link</button></div>`; $('#sy-copy').onclick = ()=>copyText(u, 'Link copied. Keep it to yourself.'); });
+  }
+  const homeHTML = ()=>can && !me && S.lists.length ? '<div class="keep"><span>These lists are only in this browser.</span><button class="btn small" data-nav="sync">Keep them on every device</button></div>' : '';
+  const firstHTML = ()=>can && !me ? '<button class="link" data-nav="sync">Sign in to get my lists</button>' : '';
+  const footHTML = ()=>`<span id="sy-foot">${footText()}</span>${me ? '<button class="link" data-nav="sync">Devices</button>' : ''}`;
+
+  /* ---------- a private link in the address: read it, take it out of the address, then ask ---------- */
+  function fromLink(){
+    const m = location.hash.match(/^#sync=([^&\s]+)/); if(!m) return false;
+    history.replaceState({ scr:CUR }, '', location.pathname+location.search);
+    const c = Core.readCode(m[1]); if(!can || !c){ setTimeout(()=>toast(can ? 'That private link isn’t complete. Copy all of it and try again.' : 'Signing in needs a newer browser.')); return false; }
+    setTimeout(()=>enter({ s:hexOf(c) }, true)); return false;
+  }
+  if(can){
+    me = readMe(); seen = get(KEY); if(me && !BROKEN) older(S);
+    window.addEventListener('storage', e=>{ if(e.key===BOX || e.key===null) wake(); });
+    window.addEventListener('online', ()=>wake(1)); window.addEventListener('focus', ()=>wake()); window.addEventListener('pageshow', e=>{ if(e.persisted) wake(1); });
+    document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') wake(); else if(me && timer && since && !going) run(false, true); });
+    ['pointerdown','keydown'].forEach(t=>document.addEventListener(t, ()=>{ if(me && Date.now()-tried>120000 && !going && !['full','newer'].includes(state)) wake(120000); }, { passive:true, capture:true }));
+    setTimeout(()=>run(true));
+  }
+  return { on:()=>!!me, join, changed, seen:j=>{ seen = j; if(me) older(S); }, run, wake, enter, fromLink, render, homeHTML, firstHTML, footHTML, get state(){ return state; } };
+})();
+
 /* ---------- boot ---------- */
 function handleHash(){
+  Sync.fromLink();
   const m = location.hash.match(/#c=([^&\s]+)/);
   if(!m) return false;
   history.replaceState({ scr:CUR }, '', location.href.split('#')[0]);
