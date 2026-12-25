@@ -525,7 +525,7 @@ header,.field,.vs,.flipcard .back,.btn{color:#fff}
   .has-tabs .ask.now{bottom:calc(70px + env(safe-area-inset-bottom,0px))}
   /* so that it never covers Share: at the finish the buttons sit right under the posters, and the card is shorter */
   .ask.now .ask-why{display:none}
-  .fresh .res-top .res-actions{order:-1}
+  .fresh .res-top .res-actions{order:-1;position:relative;z-index:1}   /* above the headline, whose box reaches up when the title is short */
   .fresh .slabs{height:clamp(130px,calc(100vh - 430px),256px);height:clamp(130px,calc(100svh - 430px),256px)}
 }
 @media (max-height:500px){.ask.now{position:static}}   /* a phone on its side has no room for both */
