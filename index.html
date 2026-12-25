@@ -523,7 +523,12 @@ header,.field,.vs,.flipcard .back,.btn{color:#fff}
 @media (max-width:760px){
   .ask{grid-template-columns:1fr;padding:16px;gap:12px}.ask .btn-row>*{flex:1 1 auto;padding-inline:12px}
   .has-tabs .ask.now{bottom:calc(70px + env(safe-area-inset-bottom,0px))}
+  /* so that it never covers Share: at the finish the buttons sit right under the posters, and the card is shorter */
+  .ask.now .ask-why{display:none}
+  .fresh .res-top .res-actions{order:-1}
+  .fresh .slabs{height:clamp(130px,calc(100vh - 430px),256px);height:clamp(130px,calc(100svh - 430px),256px)}
 }
+@media (max-height:500px){.ask.now{position:static}}   /* a phone on its side has no room for both */
 
 /* everyone + about */
 .hero{padding-block:34px 32px}.hero .h-disp{font-size:clamp(38px,6vw,72px)}.hero p{max-width:36em;margin-top:12px;font-size:17px}
@@ -3090,13 +3095,13 @@ function askFor(){   // { l: the list to count, swap: the one it would replace }
   return { l:here, swap:was, gone:!was };
 }
 function drawAsk(){
-  const now = askNow, ask = askFor(); askNow = false; if(!ask || askBusy) return;
+  const now = askNow, ask = askFor(); askNow = false; $('#scr-results').classList.remove('fresh'); if(!ask || askBusy) return;
   const { l, swap, gone } = ask, other = l!==L(), box = el('section', 'ask'+(now?' now':'')), n = MR_CONFIG.minRankings; box.setAttribute('aria-labelledby','ask-h');
   const words = (h, p, btns)=>{ box.innerHTML = `<div><h2 id="ask-h" tabindex="-1">${h}</h2><p role="status">${p}</p></div><div class="btn-row">${btns}</div>`; box.querySelectorAll('[data-about]').forEach(b=>b.onclick = ()=>show('about')); };
   const sent = 'Only the order is sent, never your name. If you change the list later, the new order is sent too. <button class="link" data-about>What is kept</button>';
   const close = ()=>{ const had = box.contains(document.activeElement); box.remove(); const h = $('#scr-results h1'); if(had && h){ h.tabIndex = -1; h.focus({preventScroll:true}); } };
   words(swap || gone ? 'Count this list instead?' : other ? `Count “${esc(l.title)}” in the global ranking?` : `Count ${now ? 'it' : 'this list'} in the global ranking?`,
-    (swap ? `“${esc(swap.title)}” counts now. This one is longer, and one list counts per person. ` : gone ? 'The list you counted isn’t here any more, but its last order still counts. ' : `${other ? 'It’s your longest list, and one counts per person. ' : ''}It helps set everyone’s scores. A title gets one once ${n} people have ranked it. `) + sent,
+    (swap ? `“${esc(swap.title)}” counts now. This one is longer, and one list counts per person. ` : gone ? 'The list you counted isn’t here any more, but its last order still counts. ' : `${other ? 'It’s your longest list, and one counts per person. ' : ''}<span class="ask-why">It helps set everyone’s scores. A title gets one once ${n} people have ranked it. </span>`) + sent,
     `<button class="btn small" id="ask-yes">${other ? 'Count it' : 'Count my list'}</button><button class="minibtn" id="ask-no">Not now</button>`);
   const yes = box.querySelector('#ask-yes'), no = box.querySelector('#ask-no'), say = box.querySelector('p'); let unsure = false;
   yes.onclick = ()=>{
@@ -3116,7 +3121,7 @@ function drawAsk(){
     if(unsure && !gone) (swap ? Crowd.send(S.crowd.key, swap.final) : Crowd.takeOut(S.crowd.key)).catch(()=>{});   // a try that got no answer may still have arrived, so put things back
     close(); toast('Okay. It’s on the Global page if you change your mind.');
   };
-  $('#scr-results .res-tools').before(box);
+  $('#scr-results .res-tools').before(box); if(now) $('#scr-results').classList.add('fresh');
 }
 
 /* ---------- share picture ---------- */
