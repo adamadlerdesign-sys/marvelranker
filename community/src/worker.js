@@ -12,12 +12,17 @@
    DELETE /v1/take   {key,title}     remove your take
    PUT    /v1/agree  {key,id,on}
    PUT    /v1/report {key,id}        three reports hide a take until it has been looked at
-   /admin                            the page for looking at reported takes, opened with ADMIN_KEY */
+   POST   /v1/count  {from,phone,got}   adds to today's visitor totals, see "how many people come"
+   /admin                            the page for looking at reported takes, opened with ADMIN_KEY
+   /stats                            the visitor numbers, opened with ADMIN_KEY */
 
 const MIN_LIST = 5, MAX_LIST = 500, MAX_TITLE = 999, MAX_BODY = 6000;
 const LIMIT = { list: 60, fresh: 10, take: 20, agree: 200, report: 20, admin: 60 };   // a day, per connection
 const TAKE_MAX = 280, REPORTS_HIDE = 3;
-const REFRESH = 10 * 60, KEEP_DAYS = 548;         // seconds between recounts, days an untouched list stays
+const REFRESH = 10 * 60, KEEP_DAYS = 548;         // the least seconds between recounts, days an untouched list stays
+const READS = 1500000;                            // database rows a day that recounts may read, of the 5 million the free plan has
+// A recount reads every list, so it costs more as lists are added. The dearer the last one was, the longer until the next.
+export const gap = read => Math.max(REFRESH, Math.ceil(864e2 * read / READS));
 
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS lists (id TEXT PRIMARY KEY, ord TEXT NOT NULL, day TEXT NOT NULL) WITHOUT ROWID',
@@ -27,7 +32,8 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS marks (take TEXT NOT NULL, who TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (take, kind, who)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS blocked (owner TEXT PRIMARY KEY) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID',
-  'CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID'
+  'CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS tally (day TEXT NOT NULL, src TEXT NOT NULL, dev TEXT NOT NULL, visits INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0, picked INTEGER NOT NULL DEFAULT 0, ranking INTEGER NOT NULL DEFAULT 0, finished INTEGER NOT NULL DEFAULT 0, shared INTEGER NOT NULL DEFAULT 0, counted INTEGER NOT NULL DEFAULT 0, more INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, src, dev)) WITHOUT ROWID'
 ];
 let ready = null;
 const setup = db => ready || (ready = db.batch(SCHEMA.map(s => db.prepare(s))).catch(e => { ready = null; throw e; }));
@@ -132,13 +138,181 @@ async function mark(req, db, allow, kind) {
   return answer({ ok: true }, 200, allow);
 }
 
+/* ---------- how many people come ----------
+   Totals for a day, by the site people came from and phone or computer. There is no row for a visitor, and no code, address or time.
+   One message is one row written. After COUNT_MAX messages in a day nothing more is written, so counting can't use up the database's free limit. */
+const STEPS = ['visits', 'fresh', 'started', 'picked', 'ranking', 'finished', 'shared', 'counted', 'more'];
+const COUNT_MAX = 30000, SOURCES_MAX = 60, FLOOD = 60;   // messages a day, sources a day, messages a minute from one connection
+const ROBOT = /bot\b|bot\/|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|python|curl|wget/i;
+const statDay = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+const BRANDS = ['google', 'bing', 'duckduckgo', 'yahoo', 'ecosia', 'facebook', 'instagram', 'threads', 'tiktok', 'youtube', 'reddit', 'linkedin', 'pinterest', 'discord', 'slack', 'whatsapp', 'telegram', 'snapchat'];
+const SHORT = { 't.co': 'x', 'x.com': 'x', 'twitter.com': 'x', 'youtu.be': 'youtube', 'lnkd.in': 'linkedin', 'mail.google.com': 'gmail', 'com.google.android.gm': 'gmail', 'discordapp.com': 'discord' };
+
+// only a site's name or a link's own label is kept, never an address with a path
+export function sourceName(s) {
+  s = String(s || '').toLowerCase().trim().replace(/^(www|m|l|lm|old|out|mobile)\./, '');
+  if (!s) return 'direct';
+  if (!/^[a-z0-9][a-z0-9._-]{0,39}$/.test(s)) return 'other';
+  return SHORT[s] || BRANDS.find(b => s.split('.').includes(b)) || s;
+}
+let tally = { day: '', at: 0, sent: 0, srcs: new Set() }, minute = 0, lately = new Map();
+async function count(req, db, ctx, allow) {
+  const done = () => answer(null, 204, allow), h = k => req.headers.get(k) || '';
+  if (h('DNT') === '1' || h('Sec-GPC') === '1' || ROBOT.test(h('User-Agent'))) return done();
+  // the connection is looked at in memory for a minute, to stop floods, and written nowhere
+  const now = Date.now(), m = Math.floor(now / 6e4), ip = h('CF-Connecting-IP'); if (m !== minute) { minute = m; lately = new Map(); }
+  lately.set(ip, (lately.get(ip) || 0) + 1); if (lately.get(ip) > FLOOD) return done();
+  const text = await req.text(); let b; if (text.length > 600) return no(413, 'too long', allow);
+  try { b = JSON.parse(text); } catch { return no(400, 'not json', allow); }
+  const got = STEPS.filter(k => b && Array.isArray(b.got) && b.got.includes(k)); if (!got.length) return no(400, 'bad count', allow);
+  // the page sending this is closing, and Cloudflare drops unfinished work when it hangs up, so the write is kept going on its own
+  ctx.waitUntil(addUp(db, b, got, now).catch(e => console.error(e)));
+  return done();
+}
+async function addUp(db, b, got, now) {
+  await setup(db);
+  const day = statDay(now);
+  if (tally.day !== day || now - tally.at > 6e4) {
+    const rows = (await db.prepare('SELECT src, sent FROM tally WHERE day = ?').bind(day).all()).results;
+    tally = { day, at: now, sent: rows.reduce((a, r) => a + r.sent, 0), srcs: new Set(rows.map(r => r.src)) };
+  }
+  if (tally.sent >= COUNT_MAX) return;
+  let src = sourceName(b.from); if (!tally.srcs.has(src) && tally.srcs.size >= SOURCES_MAX) src = 'other';
+  tally.sent++; tally.srcs.add(src);
+  // the names in got come from STEPS above, never from the message
+  await db.prepare(`INSERT INTO tally (day, src, dev, ${got.join(', ')}, sent) VALUES (?1, ?2, ?3, ${got.map(() => '?4').join(', ')}, 1)
+    ON CONFLICT (day, src, dev) DO UPDATE SET ${got.map(k => `${k} = ${k} + ?4`).join(', ')}, sent = sent + 1`).bind(day, src, b.phone === true ? 'phone' : 'computer', b.every === 10 ? 10 : 1).run();
+}
+async function statsApi(req, env, db) {
+  const { stop } = await admitted(req, env, db); if (stop) return stop;
+  const day = statDay(Date.now()), from = new Date(Date.parse(day + 'T12:00:00Z') - 181 * 864e5).toISOString().slice(0, 10);
+  const rows = (await db.prepare(`SELECT day, src, dev, ${STEPS.join(', ')}, sent FROM tally WHERE day >= ? ORDER BY day`).bind(from).all()).results, sent = {};
+  for (const r of rows) sent[r.day] = (sent[r.day] || 0) + r.sent;
+  return answer({ today: day, steps: STEPS, rows: rows.map(r => [r.day, r.src, r.dev, ...STEPS.map(k => r[k])]), full: Object.keys(sent).filter(d => sent[d] >= COUNT_MAX) }, 200, null, { 'Cache-Control': 'no-store' });
+}
+const STATS_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><meta name="color-scheme" content="dark light"><title>Visitors, Marvel Ranker</title>
+<style nonce="@N@">
+:root{--bg:#141012;--card:#211b1e;--in:#2e262a;--txt:#fcf7f2;--mut:#cabfc1;--line:#3d3438;--red:#e8323c;--btn:#d5202a;--link:#ff8a8f;--sh:#d5202a}
+@media (prefers-color-scheme:light){:root{--bg:#f6f0ea;--card:#fff;--in:#efe6df;--txt:#1d1517;--mut:#63565a;--line:#dfd4cd;--red:#d5202a;--link:#b3141d;--sh:#f0b9bb}}
+*{box-sizing:border-box}body{font:16px/1.5 system-ui,sans-serif;margin:0;background:var(--bg);color:var(--txt)}
+.w{max-width:760px;margin:0 auto;padding:22px 16px 48px}
+h1{font:italic 900 40px/1 "Barlow Condensed","Arial Narrow",system-ui,sans-serif;text-transform:uppercase;letter-spacing:.012em;margin:0;text-shadow:.035em .035em 0 var(--sh)}
+h2{font-size:18px;line-height:1.3;margin:0 0 4px}p{margin:0;overflow-wrap:anywhere}a{color:var(--link)}small,.m{color:var(--mut);font-size:14px}
+[hidden]{display:none!important}
+input,button,select{font:inherit;min-height:44px;border-radius:10px;border:0;padding:0 14px;color:var(--txt);background:var(--in)}
+input{width:min(100%,320px);border:1px solid var(--line)}button{cursor:pointer;font-weight:700}button.go{background:var(--btn);color:#fff}
+:focus-visible{outline:3px solid var(--link);outline-offset:2px}
+form{margin-top:22px;display:flex;flex-wrap:wrap;gap:10px;align-items:end}form label{flex:1 1 220px}
+.top{display:flex;justify-content:space-between;align-items:end;gap:12px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 14px}.seg{display:flex;background:var(--in);border-radius:10px;flex:1 1 300px}.seg button{flex:1;background:none;padding:0 6px;white-space:nowrap}.seg button[aria-pressed=true]{background:var(--btn);color:#fff}
+.bar select{flex:1 1 140px;min-width:0}
+.card{background:var(--card);border-radius:14px;padding:16px;margin:12px 0}
+.hero b{display:block;font-size:56px;line-height:1.05;font-weight:700;letter-spacing:-.02em}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.tiles .card{margin:0;padding:12px 14px}.tiles b{display:block;font-size:26px;line-height:1.2}.tiles span{display:block;font-size:14px;line-height:1.3;color:var(--mut)}
+.lose{margin:2px 0 12px;font-weight:600}
+.f{padding:9px 0}.f .r{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.f b{font-size:18px;font-variant-numeric:tabular-nums}.f .t{height:14px;margin:5px 0 3px;border-bottom:0;background:var(--in);border-radius:0 4px 4px 0}.f i{display:block;height:100%;background:var(--red);border-radius:0 4px 4px 0}
+.after{border-top:1px solid var(--line);margin-top:8px;padding-top:12px}
+.ch{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}.ch .card{margin:0}
+.plot{position:relative;margin-top:10px;padding-left:34px}.grid{position:absolute;inset:0 0 auto 34px;height:120px;pointer-events:none}.grid s{position:absolute;left:0;right:0;border-top:1px solid var(--line);text-decoration:none}.grid s u{position:absolute;right:100%;top:-9px;margin-right:8px;font-size:12px;line-height:18px;color:var(--mut);text-decoration:none;font-variant-numeric:tabular-nums}
+.cols{position:relative;display:flex;height:120px;align-items:stretch}.cols button{flex:1 1 0;min-width:0;min-height:0;padding:0 1px;background:none;border-radius:0;display:flex;align-items:flex-end;justify-content:center}.cols i{display:block;width:100%;max-width:24px;background:var(--red);border-radius:4px 4px 0 0}.cols button:hover i,.cols button[aria-pressed=true] i{background:var(--txt)}
+.ax{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);margin-top:6px}.say{min-height:24px;margin-top:2px}
+.sc{overflow-x:auto;margin-top:8px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:9px 0 9px 12px;border-top:1px solid var(--line);white-space:nowrap}thead th{border-top:0;color:var(--mut);font-weight:500;font-size:14px;vertical-align:bottom;white-space:normal}th:first-child{text-align:left;padding-left:0;font-weight:600;white-space:normal;overflow-wrap:anywhere;min-width:5.6em}
+summary{min-height:44px;margin:-8px 0;display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:700;list-style:none}summary::-webkit-details-marker{display:none}summary::after{content:'Show';color:var(--link);font-weight:500}details[open] summary::after{content:'Hide'}ul{margin:8px 0 0;padding-left:20px;color:var(--mut);font-size:15px}li{margin:6px 0}
+@media (max-width:360px){th,td{padding-left:8px}th:first-child{min-width:4.8em}}
+@media (max-width:420px){.hero b{font-size:48px}.tiles{gap:8px}.tiles .card{padding:10px}.tiles b{font-size:22px}.tiles span{font-size:13px}}
+</style>
+<div class="w"><div class="top"><h1>Visitors</h1><a href="/admin">Takes</a></div>
+<form><input type="text" autocomplete="username" value="admin" hidden><label>Admin password<br><input type="password" id="pw" autocomplete="current-password" required></label><button class="go">Open</button></form>
+<p id="say" role="status" class="m"></p><main hidden></main></div>
+<script nonce="@N@">
+const SITE='@SITE@',$=s=>document.querySelector(s),num=n=>Math.round(n).toLocaleString('en-US');
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
+const add=(p,...k)=>{p.append(...k);return p};
+const LABEL={direct:'Typed in, or no source given',friend:'A friend’s list',moved:'The old address',x:'X (Twitter)',google:'Google',gmail:'Gmail',tiktok:'TikTok',youtube:'YouTube',linkedin:'LinkedIn',duckduckgo:'DuckDuckGo',whatsapp:'WhatsApp',other:'Other places'};
+const nice=s=>LABEL[s]||(s.includes('.')?s:s[0].toUpperCase()+s.slice(1));
+const back=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')-n*864e5).toISOString().slice(0,10);
+const short=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
+const pct=(a,b)=>!b?'–':a&&a/b<.01?'under 1%':Math.round(100*a/b)+'%';
+let pass='',D=null,days=7,dev='',src='';
+const sum=rows=>{const o={};D.steps.forEach((k,i)=>o[k]=rows.reduce((a,r)=>a+r[i+3],0));return o};
+const pickRows=(from,to,s)=>D.rows.filter(r=>r[0]>=from&&r[0]<=to&&(!dev||r[2]===dev)&&(!s||r[1]===s));
+
+function funnel(t){
+  const c=add(el('section','card'),el('h2','','From a first visit to a finished list'));
+  const S=[['fresh','New visits','No list in that browser yet','opened the site'],['started','Started a first list','','started a list'],['picked','Picked titles','','picked titles'],['ranking','Began ranking','','began ranking'],['finished','Finished it','','']];
+  let worst=null;S.forEach((s,i)=>{if(!i)return;const a=t[S[i-1][0]],b=t[s[0]];if(a>=30&&b<a){const lost=1-b/a;if(!worst||lost>worst.lost)worst={lost,i}}});
+  const no=['','never start a list','never pick their titles','never make a first choice','haven’t finished'];
+  c.append(el('p','lose',worst?'Biggest drop: '+Math.round(100*worst.lost)+'% of people who '+S[worst.i-1][3]+' '+no[worst.i]+'.':t.fresh<30?'Under 30 new visits so far, too few to say where people leave.':'No clear drop at any step yet.'));
+  const row=(k,name,note,of,ofWhat,max)=>{const f=el('div','f'),r=add(el('div','r'),el('span','',name),el('b','',num(t[k]))),bar=el('div','t'),i=el('i');i.style.width=(max?Math.min(100,100*t[k]/max):0)+'%';bar.append(i);return add(f,r,bar,el('small','',note||pct(t[k],of)+' of '+ofWhat))};
+  S.forEach((s,i)=>c.append(row(s[0],s[1],s[2],i?t[S[i-1][0]]:0,'the step before'+(i===4?', '+pct(t.finished,t.fresh)+' of new visits':''),t.fresh)));
+  const a=add(el('div','after'),el('h2','','After finishing'),row('shared','Shared a list','',t.finished,'first lists finished',t.fresh),row('counted','Joined the global ranking','',t.finished,'first lists finished',t.fresh),el('small','',num(t.more)+' more list'+(t.more===1?' was':'s were')+' finished by people who already had one.'));
+  return add(c,a);
+}
+function chart(title,key,cols){
+  const c=add(el('section','card'),el('h2','',title)),top=Math.max(...cols.map(x=>x.t[key]),0);
+  const step=[1,2,5,10,20,50,100,200,500,1e3,2e3,5e3,1e4,2e4,5e4,1e5,1e6].find(s=>top/s<=3)||1e6,max=Math.max(step,Math.ceil(top/step)*step);
+  const p=el('div','plot'),g=el('div','grid'),b=el('div','cols'),say=el('p','say m','Tap a bar for its number.');say.setAttribute('role','status');
+  for(let v=0;v<=max;v+=step){const s=el('s');s.style.bottom=100*v/max+'%';s.append(el('u','',v>=1e4?v/1e3+'K':num(v)));g.append(s)}
+  cols.forEach(x=>{const k=el('button'),i=el('i'),words=num(x.t[key])+', '+x.name;k.type='button';k.setAttribute('aria-label',words);i.style.height=100*x.t[key]/max+'%';k.append(i);const tell=()=>{b.querySelectorAll('[aria-pressed]').forEach(q=>q.removeAttribute('aria-pressed'));k.setAttribute('aria-pressed','true');say.replaceChildren(add(el('b','',num(x.t[key])),document.createTextNode(' '+x.name)))};k.onclick=k.onfocus=k.onpointerenter=tell;b.append(k)});
+  const n=cols.length;return add(c,add(p,g,b,add(el('div','ax'),el('span','',cols[0].tag),el('span','',cols[n-1].tag))),say);
+}
+function table(head,rows){
+  const t=el('table'),h=el('tr');head.forEach(x=>{const th=el('th','',x);th.scope='col';h.append(th)});t.append(add(el('thead'),h));
+  const b=el('tbody');rows.forEach(r=>b.append(add(el('tr'),...r.map((x,i)=>{const c=el(i?'td':'th','',x);if(!i)c.scope='row';return c}))));
+  return add(el('div','sc'),add(t,b));
+}
+const split=(title,note,keys)=>{const c=add(el('section','card'),el('h2','',title));if(note)c.append(el('p','m',note));return add(c,table(['','Visits','Finished','Finish rate'],keys.map(k=>[k.name,num(k.t.visits),num(k.t.finished),pct(k.t.finished,k.t.fresh)])))};
+
+function draw(){
+  const to=D.today,from=back(to,days-1),t=sum(pickRows(from,to,src)),m=$('main'),first=D.rows.length?D.rows[0][0]:to;m.replaceChildren();
+  const bar=el('div','bar'),seg=el('div','seg');seg.setAttribute('role','group');seg.setAttribute('aria-label','Period');
+  [[1,'Today'],[7,'7 days'],[28,'28 days'],[90,'90 days']].forEach(([n,x])=>{const b=el('button','',x);b.type='button';b.setAttribute('aria-pressed',days===n);b.onclick=()=>{days=n;draw();$('.seg [aria-pressed=true]').focus()};seg.append(b)});
+  const pickBox=(name,val,opts,set)=>{const s=el('select');s.setAttribute('aria-label',name);opts.forEach(([v,x])=>{const o=el('option','',x);o.value=v;s.append(o)});s.value=val;s.onchange=()=>{set(s.value);draw();$('select[aria-label="'+name+'"]').focus()};return s};
+  const by={};pickRows(from,to,'').forEach(r=>{(by[r[1]]=by[r[1]]||[]).push(r)});const srcs=Object.keys(by).map(k=>({k,name:nice(k),t:sum(by[k])})).sort((a,b)=>b.t.visits-a.t.visits||b.t.finished-a.t.finished);
+  if(src&&!by[src])srcs.push({k:src,name:nice(src),t:sum([])});
+  add(bar,seg,pickBox('Device',dev,[['','Every device'],['phone','Phones and tablets'],['computer','Computers']],v=>dev=v),pickBox('Source',src,[['','Every source'],...srcs.map(s=>[s.k,s.name])],v=>src=v));m.append(bar);
+  const full=D.rows.filter(r=>r[0]>=from&&D.full.includes(r[0])).length;if(full)m.append(el('p','card','Counting stopped partway through at least one of these days, because it reached the daily limit. The real numbers are higher.'));
+  const h=add(el('section','card hero'),el('span','',days===1?'Visits today':'Visits in the last '+days+' days'),el('b','',num(t.visits)));
+  const pf=back(from,days),pt=sum(pickRows(pf,back(from,1),src));
+  let line=num(t.fresh)+' of them from browsers with no list yet.';if(days>1&&first<=pf&&pt.visits)line+=' '+(t.visits===pt.visits?'As many visits as':Math.abs(Math.round(100*(t.visits-pt.visits)/pt.visits))+'% '+(t.visits>pt.visits?'more':'fewer')+' visits than')+' in the '+days+' days before.';
+  if(!D.rows.length)line='Nothing is counted yet. A visit shows up here once someone leaves the site or switches to another tab.';
+  m.append(add(h,el('p','m',line)));if(!D.rows.length)bar.hidden=true;
+  const tile=(v,x)=>add(el('div','card'),el('b','',v),el('span','',x));if(D.rows.length)m.append(add(el('div','tiles'),tile(num(t.finished),'first lists finished'),tile(pct(t.finished,t.fresh),'of new visits finish'),tile(num(t.shared),'visits with a share')));
+  if(D.rows.length){m.append(funnel(t));
+  const cols=[];if(days>1){const w=days===90?7:1;for(let e=days-1;e>=0;e-=w){const a=back(to,Math.min(e,days-1)),z=back(to,Math.max(0,e-w+1));if(z<first&&cols.length===0&&e-w>=6)continue;cols.push({name:w>1?short(a)+' to '+short(z):short(a),tag:short(a),t:sum(pickRows(a,z,src))})}
+    m.append(add(el('div','ch'),chart(days===90?'Visits by week':'Visits by day','visits',cols),chart(days===90?'First lists finished by week':'First lists finished by day','finished',cols)));
+    m.append(add(el('details','card'),el('summary','',days===90?'The numbers by week':'The numbers by day'),table(['','Visits','New','Started','Finished','Shared'],[...cols].reverse().map(x=>[x.name,num(x.t.visits),num(x.t.fresh),num(x.t.started),num(x.t.finished),num(x.t.shared)]))))}}
+  if(srcs.length)m.append(split('Where they came from','Finish rate is first lists finished for every hundred new visits.',srcs.filter(s=>!src||s.k===src)));
+  const base=pickRows(from,to,src);if(D.rows.length&&!dev)m.append(split('Phone or computer','',[['phone','Phones and tablets'],['computer','Computers']].map(([k,name])=>({name,t:sum(base.filter(r=>r[2]===k))}))));
+  const me=el('a','','Leave this browser out');me.href=SITE+'/#leave-me-out';me.target='_blank';me.rel='noopener';
+  const notes=el('ul');['Days run from midnight to midnight in Toronto.','A visit is one opening of the site. A reload isn’t a new visit, but the same person coming back later is.','Each step counts a person’s first list only. Someone who starts on Monday and finishes on Wednesday shows up on both days, so read finish rates over a week or more.','To name a link you post, end it with ?utm_source= and a word, like '+SITE+'/?utm_source=tiktok. Apps often hide where a visitor came from.','Browsers that ask not to be tracked aren’t counted, nor are known robots.'].forEach(x=>notes.append(el('li','',x)));
+  m.append(add(el('section','card'),el('h2','','Your own visits'),el('p','m','Open this once in every browser you use, and your visits there stop counting.'),me),add(el('details','card'),el('summary','','How this is counted'),notes));
+}
+async function load(){
+  $('#say').textContent='Opening…';
+  try{const r=await fetch('/stats/api',{method:'POST',body:JSON.stringify({pass})}),j=await r.json();if(!r.ok){$('#say').textContent=j.error;return}D=j;$('form').hidden=true;$('#say').textContent='';$('main').hidden=false;draw()}
+  catch(e){$('#say').textContent='Couldn’t get the numbers. Try again.'}
+}
+$('form').onsubmit=e=>{e.preventDefault();pass=$('#pw').value;load()};
+</script></html>`;
+function statsPage(env) {
+  const n = crypto.randomUUID(), site = String(env.ALLOWED_ORIGINS || '').split(',')[0].trim();
+  return new Response(STATS_PAGE.replaceAll('@N@', n).replaceAll('@SITE@', /^https:\/\/[a-z0-9.-]+$/.test(site) ? site : ''), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${n}'; script-src 'nonce-${n}'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'` } });
+}
+
 /* ---------- looking at reported takes ---------- */
+// the checks for both pages behind the password: { stop } holds the refusal, { b } what was sent
+async function admitted(req, env, db) {
+  const no1 = (status, why) => ({ stop: no(status, why, null) });
+  if (new URL(req.url).origin !== req.headers.get('Origin')) return no1(403, 'not from this page');
+  if (!env.ADMIN_KEY || String(env.ADMIN_KEY).length < 12) return no1(403, 'Set ADMIN_KEY first, with 12 or more characters.');
+  if (!(await spend(req, db, 'admin'))) return { stop: slow(null) };
+  let b; try { b = JSON.parse((await req.text()).slice(0, 2000)); } catch { return no1(400, 'not json'); }
+  if (!b || await hex('admin|' + b.pass) !== await hex('admin|' + env.ADMIN_KEY)) return no1(401, 'That key is wrong.');
+  return { b };
+}
 async function adminApi(req, env, db) {
-  if (new URL(req.url).origin !== req.headers.get('Origin')) return no(403, 'not from this page', null);
-  if (!env.ADMIN_KEY || String(env.ADMIN_KEY).length < 12) return no(403, 'Set ADMIN_KEY first, with 12 or more characters.', null);
-  if (!(await spend(req, db, 'admin'))) return slow(null);
-  let b; try { b = JSON.parse((await req.text()).slice(0, 2000)); } catch { return no(400, 'not json', null); }
-  if (await hex('admin|' + b.pass) !== await hex('admin|' + env.ADMIN_KEY)) return no(401, 'That key is wrong.', null);
+  const { b, stop } = await admitted(req, env, db); if (stop) return stop;
   if (b.do && !/^[0-9a-f-]{36}$/.test(b.id)) return no(400, 'bad take', null);
   if (b.do === 'keep') await db.batch([db.prepare("UPDATE takes SET state = 'ok' WHERE id = ?").bind(b.id), db.prepare("DELETE FROM marks WHERE take = ? AND kind = 'report'").bind(b.id)]);
   if (b.do === 'block') await db.prepare('INSERT OR IGNORE INTO blocked (owner) SELECT owner FROM takes WHERE id = ?').bind(b.id).run();
@@ -150,8 +324,8 @@ async function adminApi(req, env, db) {
 function adminPage() {
   const n = crypto.randomUUID();
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Takes to look at</title>
-<style nonce="${n}">body{font:16px/1.5 system-ui,sans-serif;max-width:720px;margin:0 auto;padding:24px 16px;background:#141012;color:#fcf7f2}h1{font-size:26px}input,button{font:inherit;min-height:44px;border-radius:10px;border:0;padding:0 14px}input{width:min(100%,300px);background:#2e262a;color:inherit}button{background:#d5202a;color:#fff;font-weight:700;margin:6px 6px 0 0}button.q{background:#2e262a}article{background:#211b1e;border-radius:12px;padding:14px;margin:12px 0}small{color:#cabfc1}p{margin:6px 0;overflow-wrap:anywhere}</style>
-<h1>Takes to look at</h1><form><label>Admin key<br><input type="password" autocomplete="current-password" required></label> <button>Open</button></form><p id="say" role="status"></p><main></main>
+<style nonce="${n}">body{font:16px/1.5 system-ui,sans-serif;max-width:720px;margin:0 auto;padding:24px 16px;background:#141012;color:#fcf7f2}h1{font-size:26px}input,button{font:inherit;min-height:44px;border-radius:10px;border:0;padding:0 14px}input{width:min(100%,300px);background:#2e262a;color:inherit}button{background:#d5202a;color:#fff;font-weight:700;margin:6px 6px 0 0}button.q{background:#2e262a}article{background:#211b1e;border-radius:12px;padding:14px;margin:12px 0}small{color:#cabfc1}p{margin:6px 0;overflow-wrap:anywhere}a{color:#ff8a8f}</style>
+<h1>Takes to look at</h1><form><label>Admin key<br><input type="password" autocomplete="current-password" required></label> <button>Open</button></form><p id="say" role="status"></p><main></main><p><a href="/stats">Visitor numbers</a></p>
 <script nonce="${n}">let pass='';const $=s=>document.querySelector(s);async function go(d,id){const r=await fetch('/admin/api',{method:'POST',body:JSON.stringify({pass,do:d,id})}),j=await r.json();if(!r.ok){$('#say').textContent=j.error;return}$('form').hidden=true;$('#say').textContent=j.takes.length?'Reported ones come first.':'No takes yet.';$('main').replaceChildren(...j.takes.map(t=>{const a=document.createElement('article'),s=document.createElement('small'),p=document.createElement('p');s.textContent='Title '+t.title+', '+t.name+' ranks it #'+t.rank+' of '+t.of+', '+t.agrees+' agree, '+t.reports+' report'+(t.reports===1?'':'s')+(t.state==='hidden'?', hidden for now':t.state==='ok'?', you kept it':'');p.textContent=t.text;a.append(s,p);for(const [x,l,c] of [['remove','Remove',''],['keep','Keep it','q'],['block','Remove and block writer','q']]){const b=document.createElement('button');b.textContent=l;b.className=c;b.onclick=()=>{if(x!=='block'||confirm('Remove every take by this writer and stop new ones?'))go(x,t.id)};a.append(b)}return a}))}
 $('form').onsubmit=e=>{e.preventDefault();pass=$('input').value;go()}</script></html>`, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${n}'; script-src 'nonce-${n}'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'` } });
 }
@@ -162,8 +336,8 @@ const COUNT = `SELECT j.value AS i, COUNT(*) AS n,
   FROM lists l, json_each(l.ord) j GROUP BY j.value`;
 
 async function recount(db, min) {
-  const day = today(), rows = (await db.prepare(COUNT).all()).results;
-  const people = await db.prepare('SELECT COUNT(*) AS n FROM lists').first('n');
+  const day = today(), count = await db.prepare(COUNT).all(), rows = count.results;
+  const all = await db.prepare('SELECT COUNT(*) AS n FROM lists').all(), people = all.results[0].n;
   const old = await db.prepare('SELECT v FROM days WHERE day <= ? ORDER BY day DESC LIMIT 1').bind(today(7)).first('v');
   const was = old ? JSON.parse(old) : {}, titles = {}, scores = {};
   for (const r of rows) {
@@ -171,9 +345,7 @@ async function recount(db, min) {
     const s = Math.round(r.s * 100) / 100;
     scores[r.i] = s; titles[r.i] = was[r.i] === undefined ? [r.n, s] : [r.n, s, was[r.i]];
   }
-  const out = JSON.stringify({ updated: Date.now(), people, titles });
-  await db.batch([
-    db.prepare("INSERT INTO meta (k, v, at) VALUES ('scores', ?1, ?2) ON CONFLICT (k) DO UPDATE SET v = ?1, at = ?2").bind(out, Math.floor(Date.now() / 1000)),
+  const tidy = await db.batch([
     db.prepare('INSERT INTO days (day, v) VALUES (?1, ?2) ON CONFLICT (day) DO UPDATE SET v = ?2').bind(day, JSON.stringify(scores)),
     db.prepare('DELETE FROM days WHERE day < ?').bind(today(21)),
     db.prepare('DELETE FROM hits WHERE day < ?').bind(day),
@@ -182,17 +354,21 @@ async function recount(db, min) {
     db.prepare('DELETE FROM marks WHERE take IN (SELECT id FROM takes WHERE day < ?)').bind(today(KEEP_DAYS)),
     db.prepare('DELETE FROM takes WHERE day < ?').bind(today(KEEP_DAYS))
   ]);
+  const read = [count, all, ...tidy].reduce((n, r) => n + (r.meta.rows_read || 0), 0);
+  const out = JSON.stringify({ every: gap(read), updated: Date.now(), people, titles });
+  await db.prepare("INSERT INTO meta (k, v, at) VALUES ('scores', ?1, ?2) ON CONFLICT (k) DO UPDATE SET v = ?1, at = ?2").bind(out, Math.floor(Date.now() / 1000)).run();
   return out;
 }
 
 async function getScores(db, env, ctx, allow) {
   const min = Math.max(2, +env.MIN_RANKINGS || 20);
   const c = await db.prepare("SELECT v, at FROM meta WHERE k = 'scores'").first(), age = c ? Date.now() / 1000 - c.at : Infinity;
+  const every = c && +(/^\{"every":(\d+)/.exec(c.v) || [])[1] || REFRESH;
   let body = c && c.v;
   if (!c) body = await recount(db, min);
-  else if (age > REFRESH) {
-    // whoever moves the clock does the recount, everyone else gets the last one straight away
-    const mine = await db.prepare("UPDATE meta SET at = ? WHERE k = 'scores' AND at = ?").bind(Math.floor(Date.now() / 1000), c.at).run();
+  else if (age > every) {
+    // whoever moves the clock does the recount, everyone else gets the last one straight away. If it fails, someone tries again in ten minutes
+    const mine = await db.prepare("UPDATE meta SET at = ? WHERE k = 'scores' AND at = ?").bind(Math.floor(Date.now() / 1000) - every + REFRESH, c.at).run();
     if (mine.meta.changes) ctx.waitUntil(recount(db, min));
   }
   return new Response(body, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', ...(allow ? { 'Access-Control-Allow-Origin': allow } : {}) } });
@@ -213,6 +389,9 @@ export default {
         if (!allow) return no(403, 'not from this site', null);
         await setup(env.DB); return await (pathname === '/v1/take' ? putTake(req, env.DB, allow) : mark(req, env.DB, allow, pathname.slice(4)));
       }
+      if (pathname === '/v1/count' && req.method === 'POST') { if (!allow) return no(403, 'not from this site', null); return await count(req, env.DB, ctx, allow); }
+      if (pathname === '/stats' && req.method === 'GET') return statsPage(env);
+      if (pathname === '/stats/api' && req.method === 'POST') { await setup(env.DB); return await statsApi(req, env, env.DB); }
       if (pathname === '/admin' && req.method === 'GET') return adminPage();
       if (pathname === '/admin/api' && req.method === 'POST') { await setup(env.DB); return await adminApi(req, env, env.DB); }
       if (pathname === '/') return new Response('Marvel Ranker community scores are running. Put this address in index.html as communityUrl.', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
