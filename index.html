@@ -430,7 +430,7 @@ header,.field,.vs,.flipcard .back,.btn{color:#fff}
 @media (max-width:760px){
   .has-tabs .tabs{display:flex}.has-tabs .screen{padding-bottom:150px}
   .has-tabs #toast{bottom:calc(74px + env(safe-area-inset-bottom,0px))}
-  .hdr-btn.wide{display:none}
+  .hdr-btn.wide,.has-tabs #nav-results{display:none}   /* the tabs below have them */
 }
 
 /* rows: movement, tier, grip */
@@ -545,7 +545,7 @@ header,.field,.vs,.flipcard .back,.btn{color:#fff}
 
 /* small phones: a smaller mark and name; where both menu buttons leave no room, the MR mark stands alone */
 @media (max-width:600px){.wordmark{gap:7px}.wordmark .mr{width:32.8px;height:28px}.wordmark .wm{font-size:18px}}
-@media (max-width:374px){header:has(#nav-results:not([hidden])) .wm{display:none}}
+@media (max-width:374px){body:not(.has-tabs) header:has(#nav-results:not([hidden])) .wm{display:none}}
 
 /* the lists page: a shorter red band with the same moving posters */
 .mini{min-height:264px;margin-bottom:28px}
@@ -672,6 +672,8 @@ textarea.inp{display:block;font:16px/1.45 var(--body);min-height:120px;padding:1
   .slab .s-n{font-size:38px;padding:8px 12px 6px 9px}.slab.s1 .s-n{font-size:62px;padding:9px 16px 7px 58px}
   .taste{font-size:17px}
 }
+/* switching lists on a list's own page */
+.res-kick{display:flex;align-items:center;flex-wrap:wrap;gap:0 14px}.res-kick .link{color:#fff;text-decoration-color:rgba(255,255,255,.6);padding:0;margin-block:-11px;font-size:inherit}
 /* the same lists on every device */
 .keep{display:flex;align-items:center;justify-content:space-between;gap:10px 18px;flex-wrap:wrap;margin:22px 0 18px;color:var(--dim)}
 .sy{display:grid;gap:14px;max-width:760px;margin-top:26px}.sy .btn-row{align-items:center}.sy-note{max-width:760px;margin-top:18px}.sy-note .link{min-height:0;padding:0}
@@ -1806,13 +1808,13 @@ let FROM_BACK = false;
 function show(name, arg){
   // each screen is a browser-history step, so the phone's Back button moves inside the app
   const moved = name!==CUR;
-  if(!FROM_BACK && moved){ try{ history.pushState({ scr:name, list:S.active, arg:arg||null }, ''); }catch(e){} }
+  if(!FROM_BACK) try{ history[moved ? 'pushState' : 'replaceState']({ scr:name, list:S.active, arg:arg||null }, ''); }catch(e){}
   CUR = name; ARG = arg;
   SCREENS.forEach(s=>$('#scr-'+s).classList.toggle('active', s===name));
   $('#pick-foot').classList.toggle('show', name==='pick');
   const nb = $('#nav-results');
   nb.hidden = !S.lists.length;
-  nb.classList.toggle('on', ['home','results','title'].includes(name)); $('#nav-compare').classList.toggle('on', name==='compare');
+  { const me = ['home','results','title'].includes(name); nb.classList.toggle('on', me); me ? nb.setAttribute('aria-current','page') : nb.removeAttribute('aria-current'); } $('#nav-compare').classList.toggle('on', name==='compare');
   window.scrollTo({top:0});
   RENDER()[name](arg);
   if(CUR!==name) return;
@@ -1849,6 +1851,7 @@ function listStatus(l){
   return { key:'empty', sub:'Nothing picked yet', pct:0, cta:'Pick titles', art:[] };
 }
 function goToList(l){
+  if(l.id!==S.active){ resFilter = 'all'; resQuery = ''; resEditing = false; }
   S.active = l.id; save();
   if(l.final) return show('results');
   if(l.rank) return show('rank');
@@ -2370,7 +2373,7 @@ function renderResults(){
     <div class="field res-top${hasTop ? ' has-pod' : ''}">
       <div class="res-copy">
         <div class="h-wrap">
-          ${S.name ? `<div class="kicker">${esc(S.name)}’s ranking</div>` : ''}
+          ${S.name || S.lists.length>1 ? `<div class="kicker res-kick">${S.name ? `<span>${esc(S.name)}’s ranking</span>` : ''}${S.lists.length>1 ? '<button class="link" id="ra-switch" aria-haspopup="dialog">Switch list</button>' : ''}</div>` : ''}
           <h1 class="h-disp" id="res-h1">${esc(L().title)}</h1>
           ${taste ? `<p class="taste">${esc(taste)}</p>` : ''}
           <div class="sub">${isFinal ? `${order.length} titles${stats}${L().locked ? `. Locked ${dayText(L().locked)}` : ''}` : `${order.length} of ${L().seen.length} placed so far`}</div>
@@ -2405,7 +2408,7 @@ function renderResults(){
   on('#chip-edit', ()=>{ if(frozen()) return; resEditing=!resEditing; resFilter='all'; resQuery=''; const y=scrollY; renderResults(); scrollTo(0,y); });
   on('#ra-resume', ()=>show('rank'));
   on('#ra-share', ()=>S.name ? openShare() : askName(openShare));
-  on('#ra-more', openMore); on('#ra-lock', ()=>setLock(L(), !L().locked));
+  on('#ra-switch', openSwitch); on('#ra-more', openMore); on('#ra-lock', ()=>setLock(L(), !L().locked));
   $('#res-search').addEventListener('input', e=>{ resQuery=e.target.value; renderResList(); });
   $('#res-search').addEventListener('keydown', e=>{ if(e.key==='Escape'){ resQuery=''; e.target.value=''; renderResList(); e.target.blur(); } });
   root.querySelectorAll('[data-slab]').forEach(b=>{ const i = order[+b.dataset.slab]; b.prepend(posterEl(i, true)); b.onclick = ()=>show('title',{i}); });
@@ -2414,6 +2417,11 @@ function renderResults(){
 function menu(title, items){
   modal(title, `<div class="menu">${items.map((x,k)=>`<button data-k="${k}" ${x.id?`id="${x.id}"`:''}><b>${x.t}</b><span>${x.d}</span></button>`).join('')}</div>`, [{label:'Cancel',cls:'minibtn'}]);
   $$('#modal .menu button').forEach(b=>b.onclick = ()=>{ closeModal(); items[+b.dataset.k].fn(); });
+}
+// the other lists, from a list's own page
+function openSwitch(){
+  menu('Switch list', [...S.lists.filter(l=>l!==L()).map(l=>({ t:esc(l.title), d:listStatus(l).sub, fn:()=>{ const x = S.lists.find(y=>y.id===l.id); x ? goToList(x) : redraw(); } })),
+    { t:'All my lists', d:'Make, rename or delete a list', fn:()=>show('home') }]);
 }
 function openShare(){
   Preview.check();
@@ -2847,12 +2855,11 @@ function goRank(){
   if(!l.final && !l.rank && !(l.tierQueue && l.tierQueue.length)) return show('pick');
   show(l.tierQueue && l.tierQueue.length ? 'tiers' : 'rank');
 }
-function goList(){ const l = listWithOrder(); if(!l) return show('home'); if(l!==L()){ S.active = l.id; save(); } show('results'); }
-const GO = { results:goList, versus:()=>show('versus'), board:()=>show('board'), everyone:()=>show('everyone') };
-$('#tabs').innerHTML = [['results','My list','list'],['versus','Versus','vs'],['board','Tiers','tiers'],['everyone','Global','all']].map(([k,t,i])=>`<button data-go="${k}">${ICON[i]}<span>${t}</span></button>`).join('');
+const GO = { home:()=>show('home'), versus:()=>show('versus'), board:()=>show('board'), everyone:()=>show('everyone') };
+$('#tabs').innerHTML = [['home','My lists','list'],['versus','Versus','vs'],['board','Tiers','tiers'],['everyone','Global','all']].map(([k,t,i])=>`<button data-go="${k}">${ICON[i]}<span>${t}</span></button>`).join('');
 $$('[data-go]').forEach(b=>b.addEventListener('click', ()=>GO[b.dataset.go]()));
 function drawTabs(name){
-  const on = { results:'results', title:'results', rank:'versus', tiers:'versus', versus:'versus', board:'board', everyone:'everyone' }[name], left = L() ? Core.toPlace(L()) : 0;
+  const on = { home:'home', results:'home', title:'home', rank:'versus', tiers:'versus', versus:'versus', board:'board', everyone:'everyone' }[name], left = L() ? Core.toPlace(L()) : 0;
   $$('[data-go]').forEach(b=>{ const me = b.dataset.go===on; b.classList.toggle('on', me); me ? b.setAttribute('aria-current','page') : b.removeAttribute('aria-current'); b.hidden = !S.lists.length; });
   const v = $('#tabs [data-go=versus]'), dot = v.querySelector('.left'); if(dot) dot.remove();
   if(left) v.insertAdjacentHTML('beforeend', `<span class="left" role="img" aria-label="${left} left to place"></span>`);
