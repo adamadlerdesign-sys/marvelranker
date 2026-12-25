@@ -19,6 +19,7 @@ If the site moves to another address, change `ALLOWED_ORIGINS` in the Worker's s
 - One ranking per person who pressed **Count my list**: title numbers in order, and the day it last changed.
 - Takes people chose to post: the words, the name they typed, their rank and grade, and the day.
 - Agrees and reports.
+- For people who sign in to use several devices: their save, sealed in their browser with a key the service never gets, and the day it was last used. At most 90,000 letters, 600 changes a day, 10 new saves a day from one connection, 3,000 from everyone. New saves stop when the database reaches 380 MB of its 500.
 - All of it sits under a scrambled form of a random code that only that person's browser holds. The code lets them change it or take it down. There is no email and no account.
 - To limit misuse, the connection a change came from is counted in scrambled form. The scrambling secret is made new each day, and yesterday's is deleted. A report keeps that day's scrambled form, so one connection can't report the same take twice in a day.
 - Anything nobody has touched for 18 months is deleted.
