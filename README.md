@@ -12,7 +12,7 @@ The site is one file, `index.html`, with no build step and nothing to install. I
 - **Title pages**: your place, tier, grade out of 10, takes, and you against everyone.
 - **Takes**: a short opinion that always shows your rank and grade beside it. Words can be covered as a spoiler.
 - **Global**: everyone's order for the titles you've ranked, and everyone's takes. The service in `community/` counts the lists. A title gets a score from 20 rankings, and no numbers are made up before that.
-- **Sharing**: a link that holds the whole list with grades and takes, a picture of your top ten, or plain text. **Compare** shows a friend's list next to yours.
+- **Sharing**: a link that holds the whole list with grades and takes, a picture of your top ten, or plain text. A link's preview shows the sender's name and top three when `shareUrl` is set. **Compare** shows a friend's list next to yours.
 - Several lists, head starts from lists you've finished, backups, dark and light.
 
 ## Settings
@@ -20,11 +20,12 @@ The site is one file, `index.html`, with no build step and nothing to install. I
 Near the top of the script in `index.html`:
 
 - `communityUrl`: the address of the service in `community/`. Empty keeps Global closed.
+- `shareUrl`: the address of the preview service in `share/`. Empty shares the plain link, with the same preview for everyone.
 - `minRankings`: how many lists a title needs before its global score shows.
 
 ## Adding a title
 
-Titles are in `CATALOG`, one per line. Add new ones **at the end**. Never reorder, insert or delete, because saves and share links point at titles by their place. Then put its number in `NEW_SET` to give it the New badge and to keep takes on it covered. Its full plot goes at the same place in `PLOTS`; a title without one simply has no Spoilers section.
+Titles are in `CATALOG`, one per line. Add new ones **at the end**. Never reorder, insert or delete, because saves and share links point at titles by their place. Then put its number in `NEW_SET` to give it the New badge and to keep takes on it covered. Its full plot goes at the same place in `PLOTS`; a title without one simply has no Spoilers section. For its place in link previews, see `share/README.md`; until then a link with it in the top three shows the general picture.
 
 ## Saves and links
 
@@ -35,10 +36,12 @@ Saves stay in the browser under `marvelRankerV2`, in the same shape as before wi
 - `node tests/core.test.js` checks the ranking rules, and old saves and links, using the earlier version's own code.
 - `node tests/site.test.js` walks the whole site. It needs `npm i --no-save jsdom`.
 - `node tests/worker.test.mjs` checks the service. It needs `npm i --no-save miniflare@4`.
+- `node tests/share.test.mjs` checks link previews, and `node tests/share-page.test.js` walks the share buttons. The second needs `jsdom`.
+- `node tests/stats.site.test.js` and `node tests/stats.worker.test.mjs` check the visitor counts, with made-up visits.
 
 ## Rights
 
-Unofficial fan site, not connected with Marvel or Disney. Posters belong to their studios and load from the sites that host them. The headline font is Barlow Condensed Extra Bold Italic, spaced so letters never touch, and the text font is Archivo, both under the SIL Open Font License and built into the file.
+Unofficial fan site, not connected with Marvel or Disney. Posters belong to their studios and load from the sites that host them. Link previews use small copies, in `share/previews/`. The headline font is Barlow Condensed Extra Bold Italic, spaced so letters never touch, and the text font is Archivo, both under the SIL Open Font License and built into the file.
 
 ## Address
 

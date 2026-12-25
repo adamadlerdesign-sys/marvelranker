@@ -491,6 +491,21 @@ header,.field,.vs,.flipcard .back,.btn{color:#fff}
 .spoil{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--panel2);border-radius:12px;padding:12px 14px;color:var(--dim)}
 .card .spoil .minibtn,.spoil .minibtn{background:var(--panel);color:var(--txt)}
 
+/* asking for a finished list to be counted */
+.ask{max-width:820px;margin:24px auto 0;background:var(--panel);border-radius:var(--r);padding:18px 20px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 28px;align-items:center}
+.ask h2{font-weight:800;font-size:20px;line-height:1.25}.ask h2:focus{outline:none}
+.ask p{color:var(--dim);font-size:15px;line-height:1.45;margin-top:5px}
+.ask .link{min-height:0;padding:0;font-size:inherit}
+.ask .btn-row{flex-wrap:nowrap}
+.ask [hidden]{display:none}.ask [aria-disabled=true]{opacity:.75;cursor:progress}
+/* right at the finish it waits at the bottom of the screen, then takes its place in the page as you scroll */
+.ask.now{position:sticky;bottom:20px;z-index:30;box-shadow:0 10px 34px rgba(0,0,0,.45);outline:2px solid var(--line);outline-offset:-2px;animation:askIn .3s ease-out .5s backwards}
+@keyframes askIn{from{opacity:0;transform:translateY(24px)}}
+@media (max-width:760px){
+  .ask{grid-template-columns:1fr;padding:16px;gap:12px}.ask .btn-row>*{flex:1 1 auto;padding-inline:12px}
+  .has-tabs .ask.now{bottom:calc(70px + env(safe-area-inset-bottom,0px))}
+}
+
 /* everyone + about */
 .hero{padding-block:34px 32px}.hero .h-disp{font-size:clamp(38px,6vw,72px)}.hero p{max-width:36em;margin-top:12px;font-size:17px}
 .hero .btn-row{margin-top:20px}
@@ -717,6 +732,8 @@ textarea.inp{display:block;font:16px/1.45 var(--body);min-height:120px;padding:1
 /* ---------- settings ---------- */
 const MR_CONFIG = {
   communityUrl: 'https://marvel-ranker-scores.adamadlerdesign.workers.dev',   // address of the community scores service (see community/README.md); empty keeps the global ranking closed
+  shareUrl: 'https://share.marvelranker.com',      // address of the preview service (see share/README.md); empty shares the plain link
+  countEvery: 1,      // visitor counts: 1 counts every visit, 10 counts one visit in ten as ten, for days with more than about 30,000 visits
   minRankings: 20     // a title shows a community score only from this many lists
 };
 const CATALOG = [
@@ -1232,6 +1249,12 @@ const Core = (function () {
     var body = big ? flat([ord.length].concat(ord).map(function (x) { return [x >> 8, x & 255]; })) : [ord.length].concat(ord);
     return 'MR1.' + b64encode(Uint8Array.from([big ? 3 : 2, n.length].concat(Array.from(n), [t.length], Array.from(t), body, big ? [] : encodeExtra(ord, extra))));
   }
+  // What a preview shows and nothing else: name, top three, how many. share/_worker.js reads it. Null when there is no top three.
+  function encodePreview(name, ord) {
+    if (!ord || ord.length < 3 || ord.length > 500) return null;
+    var b = [1]; [ord.length, ord[0], ord[1], ord[2]].forEach(function (x) { b.push(x >> 8, x & 255); });
+    return b64encode(Uint8Array.from(b.concat(Array.from(clip(Array.from(String(name || '').trim()).slice(0, 18).join(''), 72)))));
+  }
   function decodeShare(raw) {
     var str = String(raw).trim(), m = str.match(/#c=([^&\s]+)/); if (m) str = m[1];
     str = decodeURIComponent(str); if (str.indexOf('MR1.') === 0) str = str.slice(4);
@@ -1267,7 +1290,7 @@ const Core = (function () {
     move: move, insertAt: insertAt, remove: remove, addTitles: addTitles, askAgain: askAgain,
     finished: finished, bestDonor: bestDonor, copyOrder: copyOrder, headStart: headStart,
     setTier: setTier, lanes: lanes, fillTiers: fillTiers, score: score, scoreOf: scoreOf, compare: compare,
-    encodeShare: encodeShare, decodeShare: decodeShare, encodeBackup: encodeBackup, decodeBackup: decodeBackup, matches: matches, norm: norm
+    encodeShare: encodeShare, encodePreview: encodePreview, decodeShare: decodeShare, encodeBackup: encodeBackup, decodeBackup: decodeBackup, matches: matches, norm: norm
   };
 })();
 </script>
@@ -1304,7 +1327,7 @@ var Crowd = (function () {
   // { n, score, was } for a title, or null. Under the minimum only n is known.
   function title(i) { var t = data && data.titles[i]; if (!t) return null; var n = +t[0] || 0; return { n: n, score: n >= MR_CONFIG.minRankings && isFinite(t[1]) && t[1] !== null ? +t[1] : null, was: isFinite(t[2]) && t[2] !== null && t[2] !== undefined ? +t[2] : null }; }
   function newKey() { var b = new Uint8Array(16); crypto.getRandomValues(b); return Array.from(b, function (x) { return (x + 256).toString(16).slice(1); }).join(''); }
-  function send(key, order) { return ask('/v1/list', 'PUT', { key: key, order: order }); }
+  function send(key, order) { clearTimeout(timer); return ask('/v1/list', 'PUT', { key: key, order: order }); }
   function sendSoon(key, order, done) { clearTimeout(timer); timer = setTimeout(function () { send(key, order).then(function () { done(true); }, function () { done(false); }); }, 8000); }
   function takeOut(key) { clearTimeout(timer); return ask('/v1/list', 'DELETE', { key: key }); }
   /* takes */
@@ -1534,7 +1557,7 @@ function completedListsA(){ return S.lists.filter(l=>l.final && l.final.length>1
 function unionSeen(){ const u = new Set(); S.lists.forEach(l=>{ if(l.final || l.rank || l.tierQueue) l.seen.forEach(i=>u.add(i)); }); return u; }
 function save(){
   S.updatedAt = Date.now();
-  shareWithCrowd();
+  Tally.look(); shareWithCrowd();
   if(!PERSIST && !warned){ warned = true; setTimeout(()=>toast('Saving is blocked in this browser. Open the site in Safari or Chrome to keep your progress.'), 300); }
   if(!PERSIST || BROKEN) return;
   try{
@@ -1551,6 +1574,60 @@ window.addEventListener('storage', e=>{
   try{ const mine = S.active; S = Core.cleanState(JSON.parse(e.newValue)); if(S.lists.some(l=>l.id===mine)) S.active = mine; }catch(x){ return; }
   if(CUR!=='pick' && !$('#modal-wrap').classList.contains('show')) redraw();
 });
+
+/* ---------- visitor counts ----------
+   Adds to the day's totals in the community service: a visit, and how far a first list got. What is sent is the step, the name of the
+   site you came from and phone or computer, once, when you leave the page. No cookie, no code, nothing about your list. Browsers that ask
+   not to be tracked send nothing, and "Leave me out" on the About page stops it here. If it fails, nobody notices. */
+const Tally = (()=>{
+  const url = String(MR_CONFIG.communityUrl || '').replace(/\/+$/, ''), OUT = 'marvelRankerNoCount', every = MR_CONFIG.countEvery===10 ? 10 : 1;
+  const asked = navigator.globalPrivacyControl===true || [navigator.doNotTrack, window.doNotTrack].some(x=>x==='1' || x==='yes');
+  const mute = !url || asked || navigator.webdriver===true || (every>1 && Math.random()*every>=1);
+  const STEPS = ['', 'started', 'picked', 'ranking', 'finished'], done = new Set(); let out = false, wait = [], known = new Map(), top = 0, inCrowd = false, from = '', phone = false;
+  try{ out = localStorage.getItem(OUT)==='1'; }catch(e){}
+  const quiet = f=>(...a)=>{ try{ return f(...a); }catch(e){} };          // counting never gets in the way of the site
+  // how far a list ever got: made, titles picked, first choice made, finished
+  const stage = l=>l.final || l.rankStats || l.base || (l.rank && l.rank.again) ? 4 : (l.rank && l.rank.comps) || (l.tierHist && l.tierHist.length) ? 3 : l.seen.length>1 ? 2 : 1;
+  const hit = quiet(k=>{ if(mute || out || done.has(k)) return; done.add(k); wait.push(k); });
+  // takes what is here now as known. Call it after lists arrive in some other way than by ranking, so they aren't counted again
+  const settle = quiet(()=>{ known = new Map(S.lists.map(l=>[l.id, stage(l)])); top = Math.max(top, 0, ...known.values()); inCrowd = !!(S.crowd && S.crowd.on); });
+  const look = quiet(()=>{                                                  // after every save: did something get further?
+    S.lists.forEach(l=>{
+      const now = stage(l), was = known.has(l.id) ? known.get(l.id) : 0; if(now<=was) return;
+      known.set(l.id, now);
+      if(!was && now>1){ top = Math.max(top, now); return; }                // it came in from somewhere else
+      if(now===4 && top===4 && !(l.rankStats && l.rankStats.derived)) hit('more');
+      while(top<now) hit(STEPS[++top]);
+    });
+    const c = !!(S.crowd && S.crowd.on); if(c && !inCrowd) hit('counted'); inCrowd = c;
+  });
+  const send = quiet(()=>{
+    if(!wait.length || out) return;
+    const body = JSON.stringify({ from, phone, got:wait, every }); wait = [];
+    fetch(url+'/v1/count', { method:'POST', body, keepalive:true, credentials:'omit', referrerPolicy:'no-referrer', headers:{'Content-Type':'text/plain'} }).catch(()=>{});
+  });
+  const visit = quiet(()=>{
+    if(document.visibilityState==='hidden') return document.addEventListener('visibilitychange', visit, { once:true });
+    hit('visits'); if(!S.lists.length && !BROKEN) hit('fresh');
+  });
+  quiet(()=>{
+    settle(); phone = matchMedia('(pointer: coarse)').matches;
+    if(location.hash==='#leave-me-out'){ history.replaceState(null, '', location.pathname+location.search); leave(true); setTimeout(()=>toast(out ? 'Your visits in this browser aren’t counted.' : 'This browser can’t remember that.'), 400); }
+    const q = new URLSearchParams(location.search), utm = q.get('utm_source');
+    if(utm){ [...q.keys()].filter(k=>k.startsWith('utm_')).forEach(k=>q.delete(k)); history.replaceState(null, '', location.pathname+(q.size ? '?'+q : '')+location.hash); }   // so it doesn't travel along in a shared link
+    from = String(utm || (/^#c=/.test(location.hash) ? 'friend' : arriving ? 'moved' : document.referrer ? new URL(document.referrer).hostname : '')).slice(0,60);
+    if(from===location.hostname) from = '';
+    const nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+    if(!document.wasDiscarded && !(nav && /reload|back_forward/.test(nav.type))) visit();
+    document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='hidden') send(); });
+    window.addEventListener('pagehide', send);
+    window.addEventListener('storage', e=>{ if(e.key===KEY) settle(); if(e.key===OUT) out = e.newValue==='1'; });
+  })();
+  function leave(on){ try{ on ? localStorage.setItem(OUT, '1') : localStorage.removeItem(OUT); out = on; if(on) wait = []; }catch(e){} }
+  const aboutHTML = ()=>!url ? '' : `<p>Visits and finished lists are counted, to see how many people use the site. A count holds only what happened, the name of the site you came from, and phone or computer. It is added to the day’s total, with no cookie, no code and nothing about who you are or what you ranked. ${asked ? 'Your browser asks not to be tracked, so you aren’t counted.' : `<span id="ab-out">${out ? 'You are left out of it in this browser.' : ''}</span>`}</p>${asked ? '' : `<button class="minibtn" id="ab-count">${out ? 'Count me again' : 'Leave me out'}</button>`}`;
+  const bindAbout = ()=>{ const b = $('#ab-count'); if(b) b.onclick = ()=>{ leave(!out); b.textContent = out ? 'Count me again' : 'Leave me out'; $('#ab-out').textContent = out ? 'You are left out of it in this browser.' : ''; toast(out ? 'Your visits in this browser aren’t counted.' : 'Your next visits count again.'); }; };
+  return { hit, look, settle, aboutHTML, bindAbout };
+})();
 
 /* ---------- estimates ---------- */
 function estFull(n){ let s=0; for(let i=2;i<=n;i++) s+=log2ceil(i); return s; }
@@ -1719,7 +1796,7 @@ function importSaveModal(){
     try{
       const obj = Core.decodeBackup(v);
       BROKEN = null; PERSIST = true;
-      S = obj; save(); closeModal(); toast('Backup restored'); show('home');
+      S = obj; Tally.settle(); save(); closeModal(); toast('Backup restored'); show('home');
     }catch(e){ toast('That code didn’t work. Check that you copied all of it.'); }
   };
   $('#modal-btns').appendChild(b); $('#imp-inp').focus();
@@ -2081,9 +2158,9 @@ function finishRanking(){   // confetti, then the podium
   const l = L(), one = l.rank.again && l.rank.again.length===1 ? l.rank.again[0] : null;
   Core.finish(l); save();
   resFilter='all'; resQuery=''; resEditing=false;
-  confetti();
+  confetti(); askNow = one===null;
   show('results');
-  toast(one!==null && l.final ? `“${CATALOG[one].t}” is your #${Core.rankOf(l, one)}` : 'Done. That’s your ranking.');
+  if(!$('.ask.now')) toast(one!==null && l.final ? `“${CATALOG[one].t}” is your #${Core.rankOf(l, one)}` : 'Done. That’s your ranking.');
 }
 
 /* ---------- RESULTS ---------- */
@@ -2166,7 +2243,7 @@ function renderResults(){
     root.querySelectorAll('[data-f]').forEach(x=>x.classList.toggle('on', x===b));
     renderResList();
   });
-  on('#chip-add', ()=>openAddTitle());
+  on('#chip-add', ()=>openAddTitle()); drawAsk();
   on('#chip-edit', ()=>{ if(frozen()) return; resEditing=!resEditing; resFilter='all'; resQuery=''; const y=scrollY; renderResults(); scrollTo(0,y); });
   on('#ra-resume', ()=>show('rank'));
   on('#ra-share', ()=>S.name ? openShare() : askName(openShare));
@@ -2181,9 +2258,10 @@ function menu(title, items){
   $$('#modal .menu button').forEach(b=>b.onclick = ()=>{ closeModal(); items[+b.dataset.k].fn(); });
 }
 function openShare(){
+  Preview.check();
   menu('Share your list', [
     {id:'ra-pic', t:'Share a picture', d:'Your top ten with posters', fn:openPicture},
-    {id:'ra-link', t:'Share link', d:'Your full list with grades and takes, compared with theirs', fn:()=>shareLinkOut(L())},
+    {id:'ra-link', t:'Share link', d:shareNote(), fn:()=>shareLinkOut(L())},
     {id:'ra-top10', t:'Top 10 as text', d:'For the group chat', fn:()=>shareTextOut(top10Text(), 'Top 10 copied')},
     {id:'ra-full', t:'Full list as text', d:`All ${L().final.length}, numbered`, fn:()=>shareTextOut(listText(Infinity), 'Full list copied')}
   ]);
@@ -2271,19 +2349,30 @@ function moveItem(from, to){
 /* ---------- share codec ---------- */
 const encodeShare = list => { list = list || L(); const takes = {}; Object.keys(S.takes).forEach(i=>{ takes[i] = S.takes[i].t; }); return Core.encodeShare(S.name, list.title, list.final || [], { grades:S.grades, takes }); };
 const decodeShare = Core.decodeShare;
-function shareLink(list){ return location.href.split('#')[0] + '#c=' + encodeShare(list); }
+/* A link with a personal preview goes through the preview service, so it's used only while that answers.
+   The check runs when a share button comes into view: phones open their share sheet only straight after a tap. */
+const Preview = { url: String(MR_CONFIG.shareUrl || '').replace(/\/+$/, ''), at: 0, up: false, check(){
+  if(!this.url || Date.now()-this.at < 6e4) return; this.at = Date.now();
+  const stop = new AbortController(), t = setTimeout(()=>stop.abort(), 4000);
+  fetch(this.url+'/s/ok', { signal:stop.signal, credentials:'omit', referrerPolicy:'no-referrer', cache:'no-store' }).then(r=>r.ok ? r.text() : '').then(x=>{ this.up = x==='ok'; }, ()=>{ this.up = false; }).finally(()=>clearTimeout(t));
+} };
+const shareNote = ()=>Preview.url ? 'The preview shows your name and top three, sent through our server but not kept there. The rest of your list stays inside the link.' : 'Your full list with grades and takes, compared with theirs';
+function shareLink(list){
+  const code = encodeShare(list), pre = Preview.up && Core.encodePreview(S.name, (list || L()).final);
+  return (pre ? Preview.url + '/s/' + pre : location.href.split('#')[0]) + '#c=' + code;
+}
 function canNativeShare(){ return matchMedia('(pointer: coarse)').matches && !!navigator.share; }
 function shareLinkOut(list){
   const url = shareLink(list);
   if(canNativeShare()){
-    navigator.share({ title:'Marvel Ranker', text:'Here’s my Marvel ranking. How does yours compare?', url })
+    navigator.share({ title:'Marvel Ranker', text:'Here’s my Marvel ranking. How does yours compare?', url }).then(()=>Tally.hit('shared'))
       .catch(e=>{ if(!e || e.name!=='AbortError') copyText(url, 'Link copied. Send it to a friend.'); });
-  } else copyText(url, 'Link copied. Send it to a friend.');
+  } else { copyText(url, 'Link copied. Send it to a friend.'); Tally.hit('shared'); }
 }
 function shareTextOut(txt, msg){
   if(canNativeShare()){
-    navigator.share({ text: txt }).catch(e=>{ if(!e || e.name!=='AbortError') copyText(txt, msg); });
-  } else copyText(txt, msg);
+    navigator.share({ text: txt }).then(()=>Tally.hit('shared')).catch(e=>{ if(!e || e.name!=='AbortError') copyText(txt, msg); });
+  } else { copyText(txt, msg); Tally.hit('shared'); }
 }
 function listText(limit){
   const l = L(), o = l.final, nn = Math.min(limit, o.length), medals = ['\uD83E\uDD47','\uD83E\uDD48','\uD83E\uDD49'];
@@ -2321,7 +2410,7 @@ function renderCompare(arg){
     </div>
     <div class="cmp-input-wrap">
       <div class="cmp-row"><input id="cmp-code" class="inp" placeholder="Paste a link" aria-label="Friend’s link" autocomplete="off"><button class="btn small" id="cmp-go">Compare</button></div>
-      ${completedLists().length ? '<button class="minibtn" id="cmp-mine">Send them my link</button>' : ''}
+      ${completedLists().length ? `<button class="minibtn" id="cmp-mine">Send them my link</button>${Preview.url ? `<p class="compact-note" style="margin-top:10px">${shareNote()}</p>` : ''}` : ''}
       <div class="saved-friends" id="saved-friends"></div>
     </div>
     <div id="cmp-out"></div>`;
@@ -2331,7 +2420,7 @@ function renderCompare(arg){
     show('compare', { decoded: f });
   };
   $('#cmp-code').addEventListener('keydown', e=>{ if(e.key==='Enter') $('#cmp-go').click(); });
-  const cm = $('#cmp-mine'); if(cm) cm.onclick = ()=>{
+  const cm = $('#cmp-mine'); if(cm) Preview.check(); if(cm) cm.onclick = ()=>{
     const l = (L() && L().final) ? L() : completedLists()[0];
     S.name ? shareLinkOut(l) : askName(()=>shareLinkOut(l));
   };
@@ -2745,7 +2834,14 @@ function loadCrowd(force){
   if(!Crowd.on || (!force && ['ready','error'].includes(Crowd.state()))) return;
   Crowd.load(force).then(()=>{ if(CUR==='everyone' || CUR==='title') redraw(); });
 }
-const countedList = ()=>completedLists().filter(l=>l.final.length>=5).sort((a,b)=>b.final.length-a.final.length)[0] || null;
+const longestList = ()=>completedLists().filter(l=>l.final.length>=5).sort((a,b)=>b.final.length-a.final.length)[0] || null;
+// the list someone chose to count, even while it is being ranked again; another list never takes its place without a press
+function chosenList(){
+  const c = S.crowd; if(!c || !c.on) return null;
+  if(!c.list){ const l = completedLists().find(x=>x.final.join()===c.sent) || longestList(); if(!l) return null; c.list = l.id; }
+  return S.lists.find(l=>l.id===c.list) || null;
+}
+const countedList = ()=>{ const l = chosenList(); return l && l.final && l.final.length>=5 ? l : null; };
 function shareWithCrowd(){
   const c = S.crowd, l = Crowd.on && c && c.on && countedList(); if(!l) return;
   const sig = l.final.join(); if(sig!==c.sent) Crowd.sendSoon(c.key, l.final.slice(), ok=>{ if(ok && S.crowd && S.crowd.on){ S.crowd.sent = sig; save(); } });
@@ -2762,14 +2858,14 @@ function renderEveryone(){
   else {
     const known = [...mine].map(([i,m])=>{ const c = Crowd.title(i); return c && c.score!==null ? { i, you:m.you, c:c.score, was:c.was } : null; }).filter(Boolean).sort((a,b)=>b.c-a.c || a.i-b.i), few = mine.size-known.length, ppl = Crowd.people();
     const evRow = (k,p,right)=>`<button class="ev-row" data-info="${k.i}"><span class="rk">${p}</span><span data-mth="${k.i}"></span><span class="n">${esc(CATALOG[k.i].t)}<small>${CATALOG[k.i].y}</small></span><span class="s">${right}</span></button>`;
-    hero = known.length ? `Everyone’s order for the titles you’ve ranked, from ${Crowd.people()} lists.` : `${ppl ? `${ppl} list${ppl===1?'':'s'} counted so far. ` : S.crowd && S.crowd.on ? 'Your list is in, and the count updates every ten minutes. ' : 'It’s open, and no lists are counted yet. '}A title gets its global score once ${MR_CONFIG.minRankings} people have ranked it.`;
+    hero = known.length ? `Everyone’s order for the titles you’ve ranked, from ${Crowd.people()} lists.` : `${ppl ? `${ppl} list${ppl===1?'':'s'} counted so far. ` : S.crowd && S.crowd.on ? 'Your list is in, and scores update through the day. ' : 'It’s open, and no lists are counted yet. '}A title gets its global score once ${MR_CONFIG.minRankings} people have ranked it.`;
     const up = known.filter(k=>k.was!==null && k.c-k.was>=.1).sort((a,b)=>(b.c-b.was)-(a.c-a.was)).slice(0,3);
     if(up.length) body += `<div class="sec fl-wrap"><h3>Biggest climbers this week</h3>${up.map(k=>evRow(k,ICON_UP,`<b class="all">${k.c.toFixed(1)}</b>up ${(k.c-k.was).toFixed(1)}`)).join('')}</div>`;
     if(known.length) body += `<div class="sec fl-wrap">${up.length?'<h3>The whole order</h3>':''}${known.map((k,p)=>evRow(k,p+1,`<b class="all">Everyone ${k.c.toFixed(1)}</b><span class="you">You ${k.you.toFixed(1)}</span>`)).join('')}${few?`<p class="compact-note" style="margin-top:12px">Not enough rankings yet for ${few} more title${few===1?'':'s'} on your lists.</p>`:''}</div>`;
   }
   if(Crowd.on && st==='ready'){
-    const l = countedList(), on = S.crowd && S.crowd.on;
-    body += `<div class="sec fl-wrap"><div class="card"><h3>${on?'Your list counts':'Count my list'}</h3><p>${on?`“${esc(l?l.title:'Your list')}” is counted, with no name on it. It updates as you change it.`:'Your longest finished list is added to everyone’s scores. Only the order is sent, never your name.'}</p><div class="btn-row"><button class="btn small" id="ev-count" ${l||on?'':'disabled'}>${on?'Take my list out':'Count my list'}</button><button class="link" data-nav2="about">What is kept</button></div>${l||on?'':'<p>Finish a list of five or more first.</p>'}</div></div>`;
+    const on = S.crowd && S.crowd.on, l = on ? countedList() : longestList();
+    body += `<div class="sec fl-wrap"><div class="card"><h3>${on?'Your list counts':'Count my list'}</h3><p>${on?(l?`“${esc(l.title)}” is counted, with no name on it. It updates as you change it.`:'The last order you sent is still counted, with no name on it.'):'Your longest finished list is added to everyone’s scores. Only the order is sent, never your name.'}</p><div class="btn-row"><button class="btn small" id="ev-count" ${l||on?'':'disabled'}>${on?'Take my list out':'Count my list'}</button><button class="link" data-nav2="about">What is kept</button></div>${l||on?'':'<p>Finish a list of five or more first.</p>'}</div></div>`;
   }
   if(Crowd.on && st==='ready' && mine.size){
     const near = [...mine.keys()].map(i=>({ i, c:Crowd.title(i) })).filter(x=>x.c && x.c.score===null && x.c.n).sort((a,b)=>b.c.n-a.c.n || a.i-b.i).slice(0,5);
@@ -2784,13 +2880,60 @@ function renderEveryone(){
   const c = $('#ev-count'); if(c) c.onclick = ()=>S.crowd && S.crowd.on ? leaveCrowd() : joinCrowd();
 }
 const ICON_UP = `<span class="mv up">${ICON.arrowUp}</span>`;
-function joinCrowd(){
-  const l = countedList(), key = (S.crowd && S.crowd.key) || Crowd.newKey(); if(!l) return;
-  toast('Sending your list…');
-  Crowd.send(key, l.final).then(()=>{ S.crowd = { on:true, key, sent:l.final.join() }; save(); renderEveryone(); toast('Your list counts now. Scores update every ten minutes.'); },
-    e=>toast(e && e.status===429 ? 'Too many changes from here today. Try again tomorrow.' : 'Couldn’t send your list. Try again.'));
+const SENT_NO = e=>e && e.status===429 ? 'Too many changes from here today. Try again tomorrow.' : null;
+// the key is saved before the first try, so trying again replaces the same entry and never adds a second one
+function countList(l){
+  const key = crowdKey(), order = l.final.slice();
+  return Crowd.send(key, order).then(()=>{ S.crowd = { on:true, key, sent:order.join(), list:l.id }; save(); });
 }
-function leaveCrowd(){ const c = S.crowd; Crowd.takeOut(c.key).then(()=>{ S.crowd = { on:false, key:c.key }; save(); renderEveryone(); toast('Your list is out. Scores update within ten minutes.'); }, ()=>toast('Couldn’t take it out. Try again.')); }
+function joinCrowd(){
+  const l = longestList(); if(!l) return;
+  toast('Sending your list…');
+  countList(l).then(()=>{ if(CUR==='everyone') renderEveryone(); toast('Your list counts now. Scores update through the day.'); }, e=>toast(SENT_NO(e) || 'Couldn’t send your list. Try again.'));
+}
+function leaveCrowd(){ const c = S.crowd; Crowd.takeOut(c.key).then(()=>{ S.crowd = { on:false, key:c.key }; S.askedCount = { n:2, at:Date.now() }; save(); renderEveryone(); toast('Your list is out. Scores follow at the next count.'); }, ()=>toast('Couldn’t take it out. Try again.')); }
+
+/* ---------- asking for a finished list to be counted ----------
+   Shown on a finished list's page, and nothing is sent until the button is pressed. "Not now" hides it everywhere.
+   It comes back once, when a different list is finished later. After a second "Not now", or "Take my list out", it never does. */
+let askNow = false, askBusy = false;
+function askFor(){   // { l: the list to count, swap: the one it would replace } or null
+  const here = L(), c = S.crowd, no = S.askedCount || {}; if(!Crowd.on || !here || !here.final) return null;
+  if(no.n>=2 || (no.n && (here.id===no.list || !(here.rankStats && here.rankStats.at>no.at)))) return null;
+  if(!c || !c.on){ const l = longestList(); return l && { l }; }
+  const was = chosenList(); if(was===here || here.final.length<5) return null;
+  if(was && (!was.final || here.final.length<=was.final.length)) return null;   // only a longer list is worth a swap
+  return { l:here, swap:was, gone:!was };
+}
+function drawAsk(){
+  const now = askNow, ask = askFor(); askNow = false; if(!ask || askBusy) return;
+  const { l, swap, gone } = ask, other = l!==L(), box = el('section', 'ask'+(now?' now':'')), n = MR_CONFIG.minRankings; box.setAttribute('aria-labelledby','ask-h');
+  const words = (h, p, btns)=>{ box.innerHTML = `<div><h2 id="ask-h" tabindex="-1">${h}</h2><p role="status">${p}</p></div><div class="btn-row">${btns}</div>`; box.querySelectorAll('[data-about]').forEach(b=>b.onclick = ()=>show('about')); };
+  const sent = 'Only the order is sent, never your name. If you change the list later, the new order is sent too. <button class="link" data-about>What is kept</button>';
+  const close = ()=>{ const had = box.contains(document.activeElement); box.remove(); const h = $('#scr-results h1'); if(had && h){ h.tabIndex = -1; h.focus({preventScroll:true}); } };
+  words(swap || gone ? 'Count this list instead?' : other ? `Count “${esc(l.title)}” in the global ranking?` : `Count ${now ? 'it' : 'this list'} in the global ranking?`,
+    (swap ? `“${esc(swap.title)}” counts now. This one is longer, and one list counts per person. ` : gone ? 'The list you counted isn’t here any more, but its last order still counts. ' : `${other ? 'It’s your longest list, and one counts per person. ' : ''}It helps set everyone’s scores. A title gets one once ${n} people have ranked it. `) + sent,
+    `<button class="btn small" id="ask-yes">${other ? 'Count it' : 'Count my list'}</button><button class="minibtn" id="ask-no">Not now</button>`);
+  const yes = box.querySelector('#ask-yes'), no = box.querySelector('#ask-no'), say = box.querySelector('p'); let unsure = false;
+  yes.onclick = ()=>{
+    if(askBusy) return; askBusy = true; yes.textContent = 'Sending…'; yes.setAttribute('aria-disabled','true'); no.hidden = true;
+    countList(l).then(()=>{
+      askBusy = false; if(!box.isConnected) return toast('Your list counts now. Scores update through the day.');
+      const had = box.contains(document.activeElement) || document.activeElement===document.body;
+      words(other ? `“${esc(l.title)}” counts now` : 'Your list counts now', 'Scores update through the day. You can take it out on the Global page.', '<button class="btn small" id="ask-see">See the global ranking</button><button class="minibtn" id="ask-ok">Close</button>');
+      box.querySelector('#ask-see').onclick = ()=>show('everyone'); box.querySelector('#ask-ok').onclick = close; if(had) box.querySelector('h2').focus({preventScroll:true});
+    }, e=>{
+      askBusy = false; unsure = unsure || !(e && e.status); const why = SENT_NO(e) || 'The global ranking didn’t answer, so your list may not be counted yet. Trying again won’t count it twice.';
+      if(!box.isConnected){ if(CUR==='results') redraw(); return toast(why); } say.textContent = why; yes.textContent = 'Try again'; yes.removeAttribute('aria-disabled'); no.hidden = false;
+    });
+  };
+  no.onclick = ()=>{
+    const was = S.askedCount || {}; S.askedCount = { n:(was.n||0)+1, at:Date.now(), list:L().id }; save();
+    if(unsure && !gone) (swap ? Crowd.send(S.crowd.key, swap.final) : Crowd.takeOut(S.crowd.key)).catch(()=>{});   // a try that got no answer may still have arrived, so put things back
+    close(); toast('Okay. It’s on the Global page if you change your mind.');
+  };
+  $('#scr-results .res-tools').before(box);
+}
 
 /* ---------- share picture ---------- */
 function loadPoster(i){ // drawable copy of a poster, or null when its host won't allow it
@@ -2835,8 +2978,8 @@ function openPicture(){
   go.onclick = ()=>cv.toBlob(b=>{
     if(inp.value.trim()!==S.name){ S.name = inp.value.trim(); save(); }
     const file = new File([b],'my-marvel-ranking.png',{type:'image/png'});
-    if(touchShare() && navigator.canShare && navigator.canShare({files:[file]})) return navigator.share({files:[file]}).catch(e=>{ if(e && e.name!=='AbortError') toast('Press and hold the picture to save it.'); });
-    const u = URL.createObjectURL(b), a = el('a'); a.href = u; a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u), 5000); closeModal(); toast('Picture saved');
+    if(touchShare() && navigator.canShare && navigator.canShare({files:[file]})) return navigator.share({files:[file]}).then(()=>Tally.hit('shared')).catch(e=>{ if(e && e.name!=='AbortError') toast('Press and hold the picture to save it.'); });
+    const u = URL.createObjectURL(b), a = el('a'); a.href = u; a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u), 5000); closeModal(); toast('Picture saved'); Tally.hit('shared');
   }, 'image/png');
   draw();
 }
@@ -2850,10 +2993,12 @@ function openColours(){
 function renderAbout(){
   $('#scr-about').innerHTML = `<div class="field hero"><h1 class="h-disp">About</h1><p>Marvel Ranker is an unofficial fan site. It isn’t made, approved or paid for by Marvel or Disney.</p></div><div class="about">
     <h3>How ranking works</h3><p>Each title is compared with the middle of your list, then the middle of the half it lands in, until it has a place. It never asks what it can already work out.</p><p>Scores out of 10 come from a title’s place on your list alone. Tiers are your own call, and so are grades. Neither changes scores or order. Lock a list to keep its order as it is.</p>
-    <h3>What is kept, and where</h3><p>Your lists are saved in this browser. There is no account, no ads and no tracking. Copy a backup to move them to another device.</p><p>A share link holds the list itself, your grades and takes for it, and the name you typed. It isn’t stored anywhere, but anyone with the link can read it.</p>
-    <p>${Crowd.on ? 'If you press “Count my list” on the Global page, the order of one list is sent and stored with a random code, never your name. To stop misuse, your connection is remembered in scrambled form until the end of the day. “Take my list out” deletes the list, and a list nobody has touched for 18 months is deleted by itself. A take is sent only when you post it, with your name, rank and grade. Removing it deletes it, and anyone can report one.' : 'The global ranking isn’t open yet, so nothing you rank leaves this browser unless you share it.'}</p>
-    <h3>Posters</h3><p>Posters belong to their studios and are shown to help you recognise a title. They load from the sites that host them, which can see that your browser asked for a picture. If one can’t load, the site draws its own cover.</p>
+    <h3>What is kept, and where</h3><p>Your lists are saved in this browser. There is no account and there are no ads. Copy a backup to move them to another device.</p><p>A share link holds the list itself, your grades and takes for it, and the name you typed. It isn’t stored anywhere, but anyone with the link can read it.</p>${Preview.url ? '<p>The first part of a share link holds your name, your top three and how many titles you ranked. Our preview service reads that part to show a preview in a chat or a post, and does not keep it. Your full list, grades and takes come after the # in the link, and browsers don’t send that part to any server. Anyone you send the link to can pass it on, and a chat app may keep the preview it made. To share without this, use a picture or text.</p>' : ''}
+    <p>${Crowd.on ? 'If you press “Count my list”, on a finished list or on the Global page, the order of that one list is sent and stored with a random code, never your name. When you change the list, the new order replaces it. Another list is sent only if you press again. To stop misuse, your connection is remembered in scrambled form until the end of the day. “Take my list out” deletes the list, and a list nobody has touched for 18 months is deleted by itself. A take is sent only when you post it, with your name, rank and grade. Removing it deletes it, and anyone can report one.' : 'The global ranking isn’t open yet, so nothing you rank leaves this browser unless you share it.'}</p>
+    ${Tally.aboutHTML()}
+    <h3>Posters</h3><p>Posters belong to their studios and are shown to help you recognise a title. They load from the sites that host them, which can see that your browser asked for a picture. If one can’t load, the site draws its own cover.${Preview.url ? ' The picture in a shared link’s preview uses small copies kept with this site.' : ''}</p>
     <h3>Spoilers</h3><p>Stories stay hidden for anything that isn’t on one of your lists, until you choose to see them. Full plots are covered for every title until you tap Show spoilers. In takes, covered words open when you tap them, and takes on brand new titles start fully covered.</p></div>`;
+  Tally.bindAbout();
 }
 
 /* ---------- dragging by touch ---------- */
