@@ -195,6 +195,25 @@ header{position:sticky;top:0;z-index:40;background:var(--red);padding-top:env(sa
 .key-hint{display:flex;justify-content:center;gap:20px;margin-top:14px;font-size:14px;color:var(--faint)}
 .key-hint kbd{background:var(--panel2);border-radius:5px;padding:2px 7px;font:inherit;color:var(--dim)}
 .touch-hint{display:none}
+/* warm-up on phones: the poster takes the room that's left, so all four answers stay above the tabs */
+@media (max-width:760px){
+  .has-tabs #scr-tiers.active{display:flex;flex-direction:column;min-height:calc(100dvh - var(--hh) - env(safe-area-inset-top,0px));padding-bottom:calc(71px + env(safe-area-inset-bottom,0px))}
+  .has-tabs #scr-tiers .play-head{padding-top:12px}
+  .has-tabs #scr-tiers .stage{flex:1}
+  .has-tabs #tier-card{flex:1;display:flex;flex-direction:column;width:100%;margin:12px 0}
+  .has-tabs #tier-poster-holder{flex:1;min-height:132px;max-height:405px;position:relative}
+  .has-tabs #tier-poster-holder>*{position:absolute;top:0;left:50%;height:100%;aspect-ratio:2/3;transform:translateX(-50%)}
+  .has-tabs #scr-tiers .d-name{margin-top:8px}
+  .has-tabs #scr-tiers .play-tools{margin-top:10px}
+}
+@media (max-width:760px) and (max-height:700px){
+  .has-tabs #scr-tiers .play-head{padding-top:4px}
+  .has-tabs #scr-tiers .kicker{margin-bottom:0}
+  .has-tabs #scr-tiers .h-disp{font-size:28px}
+  .has-tabs #scr-tiers .prog-wrap{margin-top:8px}
+  .has-tabs #scr-tiers .tier-btns{grid-template-columns:repeat(4,1fr);gap:8px}
+  .has-tabs #scr-tiers .tier-btn{padding-inline:4px;font-size:16px}
+}
 
 /* poster flip */
 /* Faces are swapped edge-on, mid-turn. Don't use backface-visibility here: Safari and every
@@ -504,7 +523,12 @@ header,.field,.vs,.flipcard .back,.btn{color:#fff}
 @media (max-width:760px){
   .ask{grid-template-columns:1fr;padding:16px;gap:12px}.ask .btn-row>*{flex:1 1 auto;padding-inline:12px}
   .has-tabs .ask.now{bottom:calc(70px + env(safe-area-inset-bottom,0px))}
+  /* so that it never covers Share: at the finish the buttons sit right under the posters, and the card is shorter */
+  .ask.now .ask-why{display:none}
+  .fresh .res-top .res-actions{order:-1;position:relative;z-index:1}   /* above the headline, whose box reaches up when the title is short */
+  .fresh .slabs{height:clamp(130px,calc(100vh - 430px),256px);height:clamp(130px,calc(100svh - 430px),256px)}
 }
+@media (max-height:500px){.ask.now{position:static}}   /* a phone on its side has no room for both */
 
 /* everyone + about */
 .hero{padding-block:34px 32px}.hero .h-disp{font-size:clamp(38px,6vw,72px)}.hero p{max-width:36em;margin-top:12px;font-size:17px}
@@ -672,6 +696,10 @@ textarea.inp{display:block;font:16px/1.45 var(--body);min-height:120px;padding:1
   .slab .s-n{font-size:38px;padding:8px 12px 6px 9px}.slab.s1 .s-n{font-size:62px;padding:9px 16px 7px 58px}
   .taste{font-size:17px}
 }
+/* a friend's challenge */
+.ch-art{display:flex;justify-content:center;gap:10px;margin-bottom:22px}.ch-art .poster{width:clamp(48px,9vw,84px);flex:none;box-shadow:0 10px 22px rgba(60,0,4,.45)}
+.ch-field .h-disp{font-size:clamp(38px,6vw,68px);overflow-wrap:anywhere}.ch-field p{max-width:34em;margin:12px auto 0;font-size:17px}
+.ch-more{margin-top:14px;font-size:15px}.ch-more .btn{margin-top:10px}
 /* switching lists on a list's own page */
 .res-kick{display:flex;align-items:center;flex-wrap:wrap;gap:0 14px}.res-kick .link{color:#fff;text-decoration-color:rgba(255,255,255,.6);padding:0;margin-block:-11px;font-size:inherit}
 /* the same lists on every device */
@@ -910,6 +938,7 @@ const Core = (function () {
     if (st) { o.rankStats = { comps: Math.max(0, +st.comps || 0), at: +st.at || 0 }; if (st.derived) o.rankStats.derived = String(st.derived).slice(0, 40); }
     if (o.lastEdit !== undefined) o.lastEdit = +o.lastEdit || 0;
     if (!(+o.locked > 0) || !Array.isArray(o.final)) delete o.locked;
+    if (o.vs) { var rival = cleanFriend(o.vs); if (rival) o.vs = { name: rival.name, title: rival.title, order: rival.order }; else delete o.vs; }   // the friend's list this one answers
     if (o.base) { o.base = { order: intList(o.base.order), at: +o.base.at || 0 }; if (!o.base.order.length) delete o.base; }
     if (Array.isArray(o.final)) {
       o.final = intList(o.final); o.rank = null; o.seen = o.final.slice();
@@ -2017,11 +2046,12 @@ function renderPick(){
     sel = new Set();
   }
   pendingPreset = null;
+  const vs = !editing && L().vs, scope = new Set(vs ? [...vs.order, ...L().seen] : CATALOG.keys());   // a challenge offers the friend's titles only
   root.innerHTML = `
     <div class="scr-head">
       <div class="kicker">${esc(L().title)}</div>
-      <h1 class="h-disp">${editing ? 'Change what’s on this list' : L().five ? 'Pick five you’ve seen' : 'What have you seen?'}</h1>
-      <p>${editing ? 'Taking a title off removes it from your ranking. New ones get placed with a few matchups.' : 'Tap everything you want to rank. You can add more later.'}</p>
+      <h1 class="h-disp">${editing ? 'Change what’s on this list' : vs ? 'Which of these have you seen?' : L().five ? 'Pick five you’ve seen' : 'What have you seen?'}</h1>
+      <p>${editing ? 'Taking a title off removes it from your ranking. New ones get placed with a few matchups.' : vs ? `${esc(vs.name)} ranked these ${vs.order.length}. Tap any you haven’t seen to leave them out.` : 'Tap everything you want to rank. You can add more later.'}</p>
     </div>
     <div class="pick-tools">
       <input class="inp" id="pick-q" type="search" placeholder="Find a title" aria-label="Find a title">
@@ -2045,7 +2075,7 @@ function renderPick(){
   });
   const cats = $('#pick-cats');
   CAT_ORDER.forEach(c=>{
-    const idxs = CATALOG.map((it,i)=>[it,i]).filter(([it])=>it.c===c);
+    const idxs = CATALOG.map((it,i)=>[it,i]).filter(([it,i])=>it.c===c && scope.has(i)); if(!idxs.length) return;
     const sec = el('div','cat-sec');
     sec.id = 'sec-'+c;
     sec.innerHTML = `
@@ -2074,11 +2104,11 @@ function renderPick(){
     };
     cats.appendChild(sec);
   });
-  $('#pick-jump').innerHTML = CAT_ORDER.map(c=>`<button class="chip" data-jump="${c}">${catDot(c)}${CATS[c].label}</button>`).join('');
+  $('#pick-jump').innerHTML = CAT_ORDER.filter(c=>document.getElementById('sec-'+c)).map(c=>`<button class="chip" data-jump="${c}">${catDot(c)}${CATS[c].label}</button>`).join('');
   $$('#pick-jump [data-jump]').forEach(b=>b.onclick = ()=>{ const s = document.getElementById('sec-'+b.dataset.jump); if(s) s.scrollIntoView({behavior:'smooth', block:'start'}); });
-  $('#pt-allfilms').onclick = ()=>{ CATALOG.forEach((it,i)=>{ if(it.m==='film') sel.add(i); }); refreshPickUI(); };
-  $('#pt-allmcu').onclick = ()=>{ CATALOG.forEach((it,i)=>{ if(it.c==='mcu-film'||it.c==='mcu-tv') sel.add(i); }); refreshPickUI(); };
-  $('#pt-everything').onclick = ()=>{ CATALOG.forEach((_,i)=>sel.add(i)); refreshPickUI(); };
+  $('#pt-allfilms').onclick = ()=>{ scope.forEach(i=>{ if(CATALOG[i].m==='film') sel.add(i); }); refreshPickUI(); };
+  $('#pt-allmcu').onclick = ()=>{ scope.forEach(i=>{ if(/^mcu-/.test(CATALOG[i].c)) sel.add(i); }); refreshPickUI(); };
+  $('#pt-everything').onclick = ()=>{ scope.forEach(i=>sel.add(i)); refreshPickUI(); };
   $('#pf-clear').onclick = ()=>{ sel.clear(); refreshPickUI(); };
   $('#pf-start').onclick = onPickConfirm;
   refreshPickUI();
@@ -2127,7 +2157,7 @@ function onPickConfirm(){
       {label:'Rank from scratch', cls:'minibtn', fn:()=>freshStart(picked.length)},
       {label:'Use that order', cls:'btn small', fn:()=>{
         Core.copyOrder(L(), best.l);
-        save(); show('results'); toast(`Copied the order from “${best.l.title}”`);
+        save(); showDone(L()); toast(`Copied the order from “${best.l.title}”`);
       }}
     ]);
     return;
@@ -2319,7 +2349,8 @@ function finishRanking(){   // confetti, then the podium
   const l = L(), one = l.rank.again && l.rank.again.length===1 ? l.rank.again[0] : null;
   Core.finish(l); save();
   resFilter='all'; resQuery=''; resEditing=false;
-  confetti(); askNow = one===null;
+  confetti(); if(one===null && showMatch(l)) return;
+  askNow = one===null;
   show('results');
   if(!$('.ask.now')) toast(one!==null && l.final ? `“${CATALOG[one].t}” is your #${Core.rankOf(l, one)}` : 'Done. That’s your ranking.');
 }
@@ -2398,7 +2429,7 @@ function renderResults(){
 
   const on = (id,f)=>{ const b=$(id); if(b) b.onclick=f; };
   root.querySelectorAll('[data-pp]').forEach(x=>x.appendChild(flipPosterEl(order[+x.dataset.pp])));
-  root.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>show(b.dataset.nav)));
+  root.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>b.dataset.nav==='compare' && showMatch(L()) || show(b.dataset.nav)));
   root.querySelectorAll('[data-f]').forEach(b=>b.onclick = ()=>{
     resFilter = b.dataset.f;
     root.querySelectorAll('[data-f]').forEach(x=>x.classList.toggle('on', x===b));
@@ -2528,10 +2559,10 @@ function shareLink(list){
   return (pre ? Preview.url + '/s/' + pre : location.href.split('#')[0]) + '#c=' + code;
 }
 function canNativeShare(){ return matchMedia('(pointer: coarse)').matches && !!navigator.share; }
-function shareLinkOut(list){
+function shareLinkOut(list, text){
   const url = shareLink(list);
   if(canNativeShare()){
-    navigator.share({ title:'Marvel Ranker', text:'Here’s my Marvel ranking. How does yours compare?', url }).then(()=>Tally.hit('shared'))
+    navigator.share({ title:'Marvel Ranker', text:text || `I ranked ${(list || L()).final.length} Marvel titles. Now you.`, url }).then(()=>Tally.hit('shared'))
       .catch(e=>{ if(!e || e.name!=='AbortError') copyText(url, 'Link copied. Send it to a friend.'); });
   } else { copyText(url, 'Link copied. Send it to a friend.'); Tally.hit('shared'); }
 }
@@ -2554,6 +2585,56 @@ function bestListFor(order){
     b.final.filter(i=>set.has(i)).length - a.final.filter(i=>set.has(i)).length)[0] || null;
 }
 
+/* ---------- a friend's challenge ----------
+   A list made from a friend's link keeps that friend's order in l.vs, so finishing it leads back to the two of you, on any device.
+   It is always a list of its own: nothing the visitor already has is changed. */
+const vsKey = f=>f.name + '|' + [...f.order].sort((a,b)=>a-b).join(), callThem = f=>f.name==='A friend' ? 'your friend' : f.name;
+const inCommon = (l, f)=>{ const set = new Set(f.order); return l && l.final ? l.final.filter(i=>set.has(i)).length : 0; };
+function challengeFor(f){ const k = vsKey(f), all = S.lists.filter(l=>l.vs && vsKey(l.vs)===k); return all.find(l=>!l.final) || all[0] || null; }
+function rivalOf(l){ const k = vsKey(l.vs); return S.friends.find(f=>vsKey(f)===k && f.title===l.vs.title) || l.vs; }   // the saved copy has grades and takes too
+function startChallenge(f){
+  const had = challengeFor(f); if(had && !had.final) return goToList(had);
+  const about = (f.title || '').replace(/ vs .*$/, ''), l = newListObj(Array.from(/^(my (list|ranking)( \d+)?|ranking)?$/i.test(about) ? 'Marvel' : about).slice(0,20).join('').trim() + ' vs ' + Array.from(callThem(f)).slice(0,16).join(''));
+  l.seen = [...f.order].sort((a,b)=>a-b);   // not in the friend's order, so it gives nothing away
+  l.vs = { name:f.name, title:f.title || '', order:[...f.order] };
+  S.lists.push(l); goToList(l);
+}
+// the match with the friend this list answers; false when there is none to show
+function showMatch(l){
+  if(!l || !l.vs || inCommon(l, l.vs)<2) return false;
+  show('compare', { decoded:rivalOf(l), mine:l.id }); return true;
+}
+const showDone = l=>showMatch(l) || show('results');
+function challengeHTML(f){
+  const n = f.order.length, l = challengeFor(f), going = l && !l.final, st = going && listStatus(l);
+  return `
+      <div class="field cmp-field ch-field"><div class="ch-art" aria-hidden="true"></div>
+        <h1 class="h-disp">${esc(f.name)} ranked ${n}.<br>Now you.</h1>
+        <p>${going ? `${st.sub}. Finish to see how closely you match.` : 'Rank the same titles, two posters at a time, then see how closely you match.'}</p>
+        <div class="cmp-mine"><button class="btn" data-challenge>${going ? 'Keep going' : `Rank the same ${n}`}</button></div></div>
+      <div class="fl-wrap" id="ch-list" style="margin-top:14px"><h2 class="fl-note">${esc(f.name)}’s ${esc(f.title && f.title!=='their ranking' ? f.title : 'ranking')}</h2>${fullListHTML(f.order, null, '', f.grades)}</div>`;
+}
+function bindChallenge(out, f){
+  const art = out.querySelector('.ch-art');
+  [...f.order].sort((a,b)=>a-b).filter((_,k,a)=>k % Math.ceil(a.length/5)===0).forEach(i=>art.appendChild(posterEl(i)));
+  out.querySelectorAll('[data-mth]').forEach(h=>h.appendChild(posterEl(+h.dataset.mth))); bindInfo(out);
+  out.querySelector('[data-challenge]').onclick = ()=>startChallenge(f);
+}
+// under a match: send the result back, or rank the rest of the friend's titles
+function matchMoreHTML(f, l, n){
+  if(l.vs && vsKey(l.vs)===vsKey(f)) return `<div class="cmp-mine"><button class="btn" id="ch-send">Send ${esc(callThem(f))} the result</button><button class="btn ghost" id="ch-mine">See my list</button></div>`;
+  if(n>=f.order.length) return '';
+  const c = challengeFor(f); if(c && c.final) return '';   // that one is already among the lists to compare
+  return `<div class="ch-more">Your list has ${n} of the ${f.order.length} titles ${esc(callThem(f))} ranked.<br><button class="btn small" data-challenge>${c ? 'Keep ranking them' : `Rank the same ${f.order.length}`}</button></div>`;
+}
+function bindMatchMore(out, f, l, match){
+  const c = out.querySelector('[data-challenge]'), send = $('#ch-send'); if(c) c.onclick = ()=>startChallenge(f);
+  if(!send) return;
+  Preview.check(); $('#ch-mine').onclick = ()=>{ S.active = l.id; save(); show('results'); };
+  const go = ()=>shareLinkOut(l, `We match ${match}% on Marvel. See where we disagree.`);
+  send.onclick = ()=>S.name ? go() : askName(go);
+}
+
 /* ---------- COMPARE ---------- */
 let cmpTab = 'theirs';
 function fullListHTML(order, other, otherLabel, g){
@@ -2565,7 +2646,7 @@ function fullListHTML(order, other, otherLabel, g){
     </div>`).join('');
 }
 function renderCompare(arg){
-  cmpTab = 'theirs';
+  cmpTab = arg && arg.mine ? 'high' : 'theirs';
   const root = $('#scr-compare');
   const friend = arg && arg.decoded;
   root.classList.toggle('has-friend', !!friend);
@@ -2591,7 +2672,7 @@ function renderCompare(arg){
     S.name ? shareLinkOut(l) : askName(()=>shareLinkOut(l));
   };
   renderSavedFriends();
-  if(friend) runCompare(friend);
+  if(friend) runCompare(friend, arg.mine);
 }
 function bindInfo(root){ root.querySelectorAll('[data-info]').forEach(r=>{ r.tabIndex = 0; r.setAttribute('role','button'); r.onclick = ()=>openInfo(+r.dataset.info); r.onkeydown = e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); r.click(); } }; }); bindTakes(root); }
 function renderSavedFriends(){
@@ -2606,22 +2687,14 @@ function runCompare(friend, myListId){
   const existing = S.friends.findIndex(f=>f.name===friend.name && (f.title||'')===(friend.title||''));
   const rec = Core.cleanFriend({ ...friend, at: Date.now() });
   if(existing>=0) S.friends[existing]=rec; else S.friends.push(rec);
+  S.lists.forEach(l=>{ if(l.vs && vsKey(l.vs)===vsKey(rec)) l.vs = { name:rec.name, title:rec.title, order:[...rec.order] }; });   // a newer link from the same friend
   save(); renderSavedFriends();
 
   const out = $('#cmp-out');
 
   const done = completedLists();
-  if(!done.length){
-    out.innerHTML = `
-      <div class="field cmp-field"><div class="cmp-hero solo"><h1 class="cmp-name">${esc(friend.name)}’s ${esc(friend.title && friend.title!=='their ranking' ? friend.title : 'ranking')}</h1></div>
-        <div class="cmp-verdict">${friend.order.length} titles<small>Rank your own to see how you compare.</small></div>
-        <div class="cmp-mine"><button class="btn" id="cmp-build">Make my list</button></div></div>
-      <div class="fl-wrap" style="margin-top:14px">${fullListHTML(friend.order, null, '', friend.grades)}</div>`;
-    out.querySelectorAll('[data-mth]').forEach(h=>h.appendChild(posterEl(+h.dataset.mth))); bindInfo(out);
-    $('#cmp-build').onclick = ()=>show('home');
-    return;
-  }
-  const myList = (myListId && done.find(l=>l.id===myListId)) || bestListFor(friend.order);
+  const myList = (myListId && done.find(l=>l.id===myListId)) || done.find(l=>l.vs && vsKey(l.vs)===vsKey(friend)) || bestListFor(friend.order);
+  if(!myListId && inCommon(myList, friend)<2){ out.innerHTML = challengeHTML(friend); return bindChallenge(out, friend); }
   const listPicker = done.length>1 ? `
     <div class="cmp-mine"><span>Your side:</span>${done.map(l=>`<button class="chip ${l.id===myList.id?'on':''}" data-mylist="${esc(l.id)}">${esc(l.title)}</button>`).join('')}</div>` : '';
 
@@ -2674,7 +2747,7 @@ function runCompare(friend, myListId){
         <div class="cmp-name them">${esc(friend.name)}</div>
       </div>
       <div class="cmp-verdict">${verdict}<small>${n} title${n===1?'':'s'} in common</small></div>
-      ${listPicker}
+      ${matchMoreHTML(friend, myList, n)}${listPicker}
     </div>
     <div class="cmp-tabs scrollrow" id="cmp-tabs">
       ${[['theirs',`${esc(friend.name)}’s full list`],['mine','My full list'],['both','Side by side'],['high','Highlights'],...(friend.takes ? [['takes','Takes']] : [])]
@@ -2700,7 +2773,7 @@ function runCompare(friend, myListId){
     pn.querySelectorAll('[data-mth]').forEach(h=>h.appendChild(posterEl(+h.dataset.mth))); bindInfo(pn);
   };
   out.querySelectorAll('[data-tab]').forEach(b=>b.onclick = ()=>{ cmpTab = b.dataset.tab; drawTab(); });
-  out.querySelectorAll('[data-mylist]').forEach(b=>b.onclick = ()=>runCompare(friend, b.dataset.mylist));
+  out.querySelectorAll('[data-mylist]').forEach(b=>b.onclick = ()=>runCompare(friend, b.dataset.mylist)); bindMatchMore(out, friend, myList, match);
   drawTab();
 }
 
@@ -3071,13 +3144,13 @@ function askFor(){   // { l: the list to count, swap: the one it would replace }
   return { l:here, swap:was, gone:!was };
 }
 function drawAsk(){
-  const now = askNow, ask = askFor(); askNow = false; if(!ask || askBusy) return;
+  const now = askNow, ask = askFor(); askNow = false; $('#scr-results').classList.remove('fresh'); if(!ask || askBusy) return;
   const { l, swap, gone } = ask, other = l!==L(), box = el('section', 'ask'+(now?' now':'')), n = MR_CONFIG.minRankings; box.setAttribute('aria-labelledby','ask-h');
   const words = (h, p, btns)=>{ box.innerHTML = `<div><h2 id="ask-h" tabindex="-1">${h}</h2><p role="status">${p}</p></div><div class="btn-row">${btns}</div>`; box.querySelectorAll('[data-about]').forEach(b=>b.onclick = ()=>show('about')); };
   const sent = 'Only the order is sent, never your name. If you change the list later, the new order is sent too. <button class="link" data-about>What is kept</button>';
   const close = ()=>{ const had = box.contains(document.activeElement); box.remove(); const h = $('#scr-results h1'); if(had && h){ h.tabIndex = -1; h.focus({preventScroll:true}); } };
   words(swap || gone ? 'Count this list instead?' : other ? `Count “${esc(l.title)}” in the global ranking?` : `Count ${now ? 'it' : 'this list'} in the global ranking?`,
-    (swap ? `“${esc(swap.title)}” counts now. This one is longer, and one list counts per person. ` : gone ? 'The list you counted isn’t here any more, but its last order still counts. ' : `${other ? 'It’s your longest list, and one counts per person. ' : ''}It helps set everyone’s scores. A title gets one once ${n} people have ranked it. `) + sent,
+    (swap ? `“${esc(swap.title)}” counts now. This one is longer, and one list counts per person. ` : gone ? 'The list you counted isn’t here any more, but its last order still counts. ' : `${other ? 'It’s your longest list, and one counts per person. ' : ''}<span class="ask-why">It helps set everyone’s scores. A title gets one once ${n} people have ranked it. </span>`) + sent,
     `<button class="btn small" id="ask-yes">${other ? 'Count it' : 'Count my list'}</button><button class="minibtn" id="ask-no">Not now</button>`);
   const yes = box.querySelector('#ask-yes'), no = box.querySelector('#ask-no'), say = box.querySelector('p'); let unsure = false;
   yes.onclick = ()=>{
@@ -3097,7 +3170,7 @@ function drawAsk(){
     if(unsure && !gone) (swap ? Crowd.send(S.crowd.key, swap.final) : Crowd.takeOut(S.crowd.key)).catch(()=>{});   // a try that got no answer may still have arrived, so put things back
     close(); toast('Okay. It’s on the Global page if you change your mind.');
   };
-  $('#scr-results .res-tools').before(box);
+  $('#scr-results .res-tools').before(box); if(now) $('#scr-results').classList.add('fresh');
 }
 
 /* ---------- share picture ---------- */
@@ -3824,9 +3897,19 @@ function handleHash(){
   try{ show('compare', { decoded: decodeShare(m[1]) }); return true; }
   catch(e){ toast('That link is incomplete. Ask your friend to send it again.'); return false; }
 }
-try{ history.replaceState({ scr:'home' }, ''); }catch(e){}
+// a refresh stays on a friend's page and in the middle of a challenge
+function resume(was){
+  if(!was || BROKEN || /#(c|sync)=/.test(location.hash)) return false;
+  const friend = was.scr==='compare' && was.arg && Core.cleanFriend(was.arg.decoded), l = S.lists.find(x=>x.id===was.list);
+  if(!friend && !(l && l.vs && !l.final && ['pick','tiers','rank'].includes(was.scr))) return false;
+  if(!friend) S.active = l.id;
+  FROM_BACK = true; try{ friend ? show('compare', { ...was.arg, decoded:friend }) : goToList(l); } finally { FROM_BACK = false; }
+  return true;
+}
+let resumed = false; try{ resumed = resume(history.state); }catch(e){}
+if(!resumed) try{ history.replaceState({ scr:'home' }, ''); }catch(e){}
 window.addEventListener('hashchange', handleHash);
-if(!handleHash()) show('home');
+if(!resumed && !handleHash()) show('home');
 if(arriving) setTimeout(()=>{
   if(arriving.done) return toast('Marvel Ranker has a new address. Your lists came along.');
   if(localStorage.getItem('marvelRankerMoved')===arriving.sig) return;
