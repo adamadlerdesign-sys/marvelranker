@@ -3,6 +3,7 @@
    What it keeps: one ranking per person, as title numbers in order, and the takes people chose to post,
    both under a scrambled form of a random key that only that person's browser knows. A take also has the
    name its writer typed. No email, no account, no IP address.
+   For people who sign in to use several devices it also keeps their save, which it can't read.
 
    GET    /v1/scores                 counts for every title, and scores for titles with 20 or more rankings
    PUT    /v1/list   {key,order}     add or replace your list
@@ -12,13 +13,15 @@
    DELETE /v1/take   {key,title}     remove your take
    PUT    /v1/agree  {key,id,on}
    PUT    /v1/report {key,id}        three reports hide a take until it has been looked at
+   POST   /v1/sync   {key,do,...}       one person's own saves, scrambled in their browser before they get here, see "saves" below
    POST   /v1/count  {from,phone,got}   adds to today's visitor totals, see "how many people come"
    /admin                            the page for looking at reported takes, opened with ADMIN_KEY
    /stats                            the visitor numbers, opened with ADMIN_KEY */
 
 const MIN_LIST = 5, MAX_LIST = 500, MAX_TITLE = 999, MAX_BODY = 6000;
-const LIMIT = { list: 60, fresh: 10, take: 20, agree: 200, report: 20, admin: 60 };   // a day, per connection
+const LIMIT = { list: 60, fresh: 10, take: 20, agree: 200, report: 20, admin: 60, save: 10, area: 100, saves: 3000 };   // a day, per connection
 const TAKE_MAX = 280, REPORTS_HIDE = 3;
+const SAVE_MAX = 90000, SAVES_A_DAY = 600, DB_FULL = 380e6, DB_STOP = 450e6;   // letters in one save, changes to it a day, and the bytes from which no new saves, then no bigger ones, are taken
 const REFRESH = 10 * 60, KEEP_DAYS = 548;         // the least seconds between recounts, days an untouched list stays
 const READS = 1500000;                            // database rows a day that recounts may read, of the 5 million the free plan has
 // A recount reads every list, so it costs more as lists are added. The dearer the last one was, the longer until the next.
@@ -33,6 +36,8 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS blocked (owner TEXT PRIMARY KEY) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS saves (id TEXT PRIMARY KEY, rev TEXT NOT NULL, data TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS saves_day ON saves (day)',
   'CREATE TABLE IF NOT EXISTS tally (day TEXT NOT NULL, src TEXT NOT NULL, dev TEXT NOT NULL, visits INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0, picked INTEGER NOT NULL DEFAULT 0, ranking INTEGER NOT NULL DEFAULT 0, finished INTEGER NOT NULL DEFAULT 0, shared INTEGER NOT NULL DEFAULT 0, counted INTEGER NOT NULL DEFAULT 0, more INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, src, dev)) WITHOUT ROWID'
 ];
 let ready = null;
@@ -58,16 +63,16 @@ export function checkOrder(o) {
 }
 
 // The connection is only ever stored scrambled with a secret that is made up fresh each day and thrown away after.
-async function who(req, db) {
+async function who(req, db, part = ip => ip) {
   const day = today();
   await db.prepare("INSERT OR IGNORE INTO meta (k, v, at) VALUES (?, ?, 0)").bind('salt-' + day, crypto.randomUUID() + crypto.randomUUID()).run();
   const salt = await db.prepare('SELECT v FROM meta WHERE k = ?').bind('salt-' + day).first('v');
-  return hex(salt + '|' + (req.headers.get('CF-Connecting-IP') || 'unknown'));
+  return hex(salt + '|' + part(req.headers.get('CF-Connecting-IP') || 'unknown'));
 }
 
 // Counts one action and says whether it is still inside today's limit.
-async function spend(req, db, kind) {
-  const hit = await db.prepare('INSERT INTO hits (who, kind, day, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT (who, kind) DO UPDATE SET n = n + 1 RETURNING n').bind(await who(req, db), kind, today()).first('n');
+async function spend(req, db, kind, part) {
+  const hit = await db.prepare('INSERT INTO hits (who, kind, day, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT (who, kind) DO UPDATE SET n = n + 1 RETURNING n').bind(await who(req, db, part), kind, today()).first('n');
   return hit <= LIMIT[kind];
 }
 const slow = allow => no(429, 'too many today', allow, { 'Retry-After': '86400' });
@@ -300,6 +305,46 @@ function statsPage(env) {
   return new Response(STATS_PAGE.replaceAll('@N@', n).replaceAll('@SITE@', /^https:\/\/[a-z0-9.-]+$/.test(site) ? site : ''), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${n}'; script-src 'nonce-${n}'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'` } });
 }
 
+/* ---------- saves: one sealed copy per person, so their lists reach their other devices ----------
+   The key is made in the browser from a secret that never comes here, and only a scrambled form of it is stored. The data is
+   encrypted with a second key from the same secret, so nobody can read it from this database.
+     do:'get'  {have}       the save, or same:true when the device already has that version, or none:true
+     do:'put'  {rev, data}  replaces version rev, or starts one when rev is ''. Out of date: 409 with the current save, and nothing changes
+     do:'drop'              deletes it */
+let size = 0;                                     // bytes in the database, as last reported
+const near = n => ip => ip.includes(':') ? ip.split('::')[0].split(':').slice(0, n).join(':') : ip;   // one home or phone has a whole range of new-style addresses
+async function sync(req, db, allow) {
+  if (+req.headers.get('Content-Length') > SAVE_MAX + 500) return no(413, 'too big', allow);
+  const text = await req.text(); if (text.length > SAVE_MAX + 500) return no(413, 'too big', allow);
+  let b; try { b = JSON.parse(text); } catch { b = null; }
+  if (!b || typeof b.key !== 'string' || !/^[0-9a-f]{32}$/.test(b.key)) return no(400, 'bad request', allow);
+  const id = await hex('save|' + b.key), day = today(), fresh = { 'Cache-Control': 'no-store' };
+  const read = have => db.prepare('SELECT rev, day, CASE WHEN rev = ?2 THEN NULL ELSE data END AS data FROM saves WHERE id = ?1').bind(id, String(have || '')).first();
+  const give = (row, status) => answer(!row ? { none: true } : row.data === null ? { rev: row.rev, same: true } : { rev: row.rev, data: row.data }, row ? status : 200, allow, fresh);
+  if (b.do === 'get') {
+    const row = await read(b.have);
+    if (row && row.day < today(30)) await db.prepare('UPDATE saves SET day = ?, n = 0 WHERE id = ?').bind(day, id).run();   // opening it counts as using it
+    return give(row, 200);
+  }
+  if (b.do === 'drop') { await db.prepare('DELETE FROM saves WHERE id = ?').bind(id).run(); return answer({ none: true }, 200, allow, fresh); }
+  if (b.do !== 'put' || typeof b.rev !== 'string' || b.rev.length > 40 || typeof b.data !== 'string' || b.data.length > SAVE_MAX || !/^[\w-]{24,}$/.test(b.data)) return no(400, 'bad request', allow);
+  const rev = crypto.randomUUID();
+  if (!b.rev) {
+    const row = await read(); if (row) return give(row, 409);
+    if (!(await spend(req, db, 'save', near(4))) || !(await spend(req, db, 'area', near(3))) || !(await spend(req, db, 'saves', () => 'everyone'))) return slow(allow);
+    size = (await db.prepare('SELECT 1').run()).meta.size_after || size;
+    if (size > DB_FULL) return no(507, 'full', allow);
+    const made = await db.prepare('INSERT INTO saves (id, rev, data, day, n) VALUES (?, ?, ?, ?, 1) ON CONFLICT (id) DO NOTHING').bind(id, rev, b.data, day).run();
+    return made.meta.changes ? answer({ rev }, 200, allow, fresh) : give(await read(), 409);
+  }
+  const done = await db.prepare(`UPDATE saves SET data = ?3, rev = ?4, day = ?5, n = CASE WHEN day = ?5 THEN n + 1 ELSE 1 END
+    WHERE id = ?1 AND rev = ?2 AND (day <> ?5 OR n < ?6) AND (?7 = 0 OR length(data) >= length(?3))`).bind(id, b.rev, b.data, rev, day, SAVES_A_DAY, size > DB_STOP ? 1 : 0).run();
+  size = done.meta.size_after || size;
+  if (done.meta.changes) return answer({ rev }, 200, allow, fresh);
+  const row = await read();
+  return !row || row.rev !== b.rev ? give(row, 409) : size > DB_STOP ? no(507, 'full', allow) : slow(allow);
+}
+
 /* ---------- looking at reported takes ---------- */
 // the checks for both pages behind the password: { stop } holds the refusal, { b } what was sent
 async function admitted(req, env, db) {
@@ -351,6 +396,7 @@ async function recount(db, min) {
     db.prepare('DELETE FROM hits WHERE day < ?').bind(day),
     db.prepare("DELETE FROM meta WHERE k LIKE 'salt-%' AND k < ?").bind('salt-' + day),
     db.prepare('DELETE FROM lists WHERE day < ?').bind(today(KEEP_DAYS)),
+    db.prepare('DELETE FROM saves WHERE day < ?').bind(today(KEEP_DAYS)),
     db.prepare('DELETE FROM marks WHERE take IN (SELECT id FROM takes WHERE day < ?)').bind(today(KEEP_DAYS)),
     db.prepare('DELETE FROM takes WHERE day < ?').bind(today(KEEP_DAYS))
   ]);
@@ -392,6 +438,10 @@ export default {
       if (pathname === '/v1/count' && req.method === 'POST') { if (!allow) return no(403, 'not from this site', null); return await count(req, env.DB, ctx, allow); }
       if (pathname === '/stats' && req.method === 'GET') return statsPage(env);
       if (pathname === '/stats/api' && req.method === 'POST') { await setup(env.DB); return await statsApi(req, env, env.DB); }
+      if (pathname === '/v1/sync' && req.method === 'POST') {
+        if (!allow) return no(403, 'not from this site', null);
+        await setup(env.DB); return await sync(req, env.DB, allow);
+      }
       if (pathname === '/admin' && req.method === 'GET') return adminPage();
       if (pathname === '/admin/api' && req.method === 'POST') { await setup(env.DB); return await adminApi(req, env, env.DB); }
       if (pathname === '/') return new Response('Marvel Ranker community scores are running. Put this address in index.html as communityUrl.', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
