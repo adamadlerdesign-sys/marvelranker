@@ -22,7 +22,17 @@ If the site moves to another address, change `ALLOWED_ORIGINS` in the Worker's s
 - All of it sits under a scrambled form of a random code that only that person's browser holds. The code lets them change it or take it down. There is no email and no account.
 - To limit misuse, the connection a change came from is counted in scrambled form. The scrambling secret is made new each day, and yesterday's is deleted. A report keeps that day's scrambled form, so one connection can't report the same take twice in a day.
 - Anything nobody has touched for 18 months is deleted.
+- Visitor totals for each day, by the site people came from and phone or computer: visits, lists started and finished, shares. They are sums. There is no row, code or time for a visitor, and the connection is looked at in memory for a minute to stop floods, never stored.
 - Request logs are off in Cloudflare, because they would hold visitors' connection details. Only errors are logged.
+
+## Visitor numbers
+
+Open the service's address with `/stats` at the end and type the `ADMIN_KEY` password. The page shows how far people get from a first visit to a finished list, by day, source and device.
+
+- Your own visits: open `/#leave-me-out` on the site once in each browser you use, or press **Leave me out** on its About page.
+- To name a link you post, end it with `?utm_source=` and a word.
+- One message is sent for a visit, when someone leaves the page, and writes one row. After 30,000 messages in a day the service stops writing them, so counting can't use up the database's free limit. Messages still count toward Cloudflare's 100,000 requests a day. If a day ever passes 30,000 visits, set `countEvery` to 10 in `index.html`: it then counts one visit in ten, as ten.
+- Browsers with Do Not Track or Global Privacy Control on send nothing. Known robots are ignored.
 
 ## Rules
 
