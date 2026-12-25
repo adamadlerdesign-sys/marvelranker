@@ -696,6 +696,10 @@ textarea.inp{display:block;font:16px/1.45 var(--body);min-height:120px;padding:1
   .slab .s-n{font-size:38px;padding:8px 12px 6px 9px}.slab.s1 .s-n{font-size:62px;padding:9px 16px 7px 58px}
   .taste{font-size:17px}
 }
+/* a friend's challenge */
+.ch-art{display:flex;justify-content:center;gap:10px;margin-bottom:22px}.ch-art .poster{width:clamp(48px,9vw,84px);flex:none;box-shadow:0 10px 22px rgba(60,0,4,.45)}
+.ch-field .h-disp{font-size:clamp(38px,6vw,68px);overflow-wrap:anywhere}.ch-field p{max-width:34em;margin:12px auto 0;font-size:17px}
+.ch-more{margin-top:14px;font-size:15px}.ch-more .btn{margin-top:10px}
 /* switching lists on a list's own page */
 .res-kick{display:flex;align-items:center;flex-wrap:wrap;gap:0 14px}.res-kick .link{color:#fff;text-decoration-color:rgba(255,255,255,.6);padding:0;margin-block:-11px;font-size:inherit}
 /* the same lists on every device */
@@ -934,6 +938,7 @@ const Core = (function () {
     if (st) { o.rankStats = { comps: Math.max(0, +st.comps || 0), at: +st.at || 0 }; if (st.derived) o.rankStats.derived = String(st.derived).slice(0, 40); }
     if (o.lastEdit !== undefined) o.lastEdit = +o.lastEdit || 0;
     if (!(+o.locked > 0) || !Array.isArray(o.final)) delete o.locked;
+    if (o.vs) { var rival = cleanFriend(o.vs); if (rival) o.vs = { name: rival.name, title: rival.title, order: rival.order }; else delete o.vs; }   // the friend's list this one answers
     if (o.base) { o.base = { order: intList(o.base.order), at: +o.base.at || 0 }; if (!o.base.order.length) delete o.base; }
     if (Array.isArray(o.final)) {
       o.final = intList(o.final); o.rank = null; o.seen = o.final.slice();
@@ -2041,11 +2046,12 @@ function renderPick(){
     sel = new Set();
   }
   pendingPreset = null;
+  const vs = !editing && L().vs, scope = new Set(vs ? [...vs.order, ...L().seen] : CATALOG.keys());   // a challenge offers the friend's titles only
   root.innerHTML = `
     <div class="scr-head">
       <div class="kicker">${esc(L().title)}</div>
-      <h1 class="h-disp">${editing ? 'Change what’s on this list' : L().five ? 'Pick five you’ve seen' : 'What have you seen?'}</h1>
-      <p>${editing ? 'Taking a title off removes it from your ranking. New ones get placed with a few matchups.' : 'Tap everything you want to rank. You can add more later.'}</p>
+      <h1 class="h-disp">${editing ? 'Change what’s on this list' : vs ? 'Which of these have you seen?' : L().five ? 'Pick five you’ve seen' : 'What have you seen?'}</h1>
+      <p>${editing ? 'Taking a title off removes it from your ranking. New ones get placed with a few matchups.' : vs ? `${esc(vs.name)} ranked these ${vs.order.length}. Tap any you haven’t seen to leave them out.` : 'Tap everything you want to rank. You can add more later.'}</p>
     </div>
     <div class="pick-tools">
       <input class="inp" id="pick-q" type="search" placeholder="Find a title" aria-label="Find a title">
@@ -2069,7 +2075,7 @@ function renderPick(){
   });
   const cats = $('#pick-cats');
   CAT_ORDER.forEach(c=>{
-    const idxs = CATALOG.map((it,i)=>[it,i]).filter(([it])=>it.c===c);
+    const idxs = CATALOG.map((it,i)=>[it,i]).filter(([it,i])=>it.c===c && scope.has(i)); if(!idxs.length) return;
     const sec = el('div','cat-sec');
     sec.id = 'sec-'+c;
     sec.innerHTML = `
@@ -2098,11 +2104,11 @@ function renderPick(){
     };
     cats.appendChild(sec);
   });
-  $('#pick-jump').innerHTML = CAT_ORDER.map(c=>`<button class="chip" data-jump="${c}">${catDot(c)}${CATS[c].label}</button>`).join('');
+  $('#pick-jump').innerHTML = CAT_ORDER.filter(c=>document.getElementById('sec-'+c)).map(c=>`<button class="chip" data-jump="${c}">${catDot(c)}${CATS[c].label}</button>`).join('');
   $$('#pick-jump [data-jump]').forEach(b=>b.onclick = ()=>{ const s = document.getElementById('sec-'+b.dataset.jump); if(s) s.scrollIntoView({behavior:'smooth', block:'start'}); });
-  $('#pt-allfilms').onclick = ()=>{ CATALOG.forEach((it,i)=>{ if(it.m==='film') sel.add(i); }); refreshPickUI(); };
-  $('#pt-allmcu').onclick = ()=>{ CATALOG.forEach((it,i)=>{ if(it.c==='mcu-film'||it.c==='mcu-tv') sel.add(i); }); refreshPickUI(); };
-  $('#pt-everything').onclick = ()=>{ CATALOG.forEach((_,i)=>sel.add(i)); refreshPickUI(); };
+  $('#pt-allfilms').onclick = ()=>{ scope.forEach(i=>{ if(CATALOG[i].m==='film') sel.add(i); }); refreshPickUI(); };
+  $('#pt-allmcu').onclick = ()=>{ scope.forEach(i=>{ if(/^mcu-/.test(CATALOG[i].c)) sel.add(i); }); refreshPickUI(); };
+  $('#pt-everything').onclick = ()=>{ scope.forEach(i=>sel.add(i)); refreshPickUI(); };
   $('#pf-clear').onclick = ()=>{ sel.clear(); refreshPickUI(); };
   $('#pf-start').onclick = onPickConfirm;
   refreshPickUI();
@@ -2151,7 +2157,7 @@ function onPickConfirm(){
       {label:'Rank from scratch', cls:'minibtn', fn:()=>freshStart(picked.length)},
       {label:'Use that order', cls:'btn small', fn:()=>{
         Core.copyOrder(L(), best.l);
-        save(); show('results'); toast(`Copied the order from “${best.l.title}”`);
+        save(); showDone(L()); toast(`Copied the order from “${best.l.title}”`);
       }}
     ]);
     return;
@@ -2343,7 +2349,8 @@ function finishRanking(){   // confetti, then the podium
   const l = L(), one = l.rank.again && l.rank.again.length===1 ? l.rank.again[0] : null;
   Core.finish(l); save();
   resFilter='all'; resQuery=''; resEditing=false;
-  confetti(); askNow = one===null;
+  confetti(); if(one===null && showMatch(l)) return;
+  askNow = one===null;
   show('results');
   if(!$('.ask.now')) toast(one!==null && l.final ? `“${CATALOG[one].t}” is your #${Core.rankOf(l, one)}` : 'Done. That’s your ranking.');
 }
@@ -2422,7 +2429,7 @@ function renderResults(){
 
   const on = (id,f)=>{ const b=$(id); if(b) b.onclick=f; };
   root.querySelectorAll('[data-pp]').forEach(x=>x.appendChild(flipPosterEl(order[+x.dataset.pp])));
-  root.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>show(b.dataset.nav)));
+  root.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>b.dataset.nav==='compare' && showMatch(L()) || show(b.dataset.nav)));
   root.querySelectorAll('[data-f]').forEach(b=>b.onclick = ()=>{
     resFilter = b.dataset.f;
     root.querySelectorAll('[data-f]').forEach(x=>x.classList.toggle('on', x===b));
@@ -2552,10 +2559,10 @@ function shareLink(list){
   return (pre ? Preview.url + '/s/' + pre : location.href.split('#')[0]) + '#c=' + code;
 }
 function canNativeShare(){ return matchMedia('(pointer: coarse)').matches && !!navigator.share; }
-function shareLinkOut(list){
+function shareLinkOut(list, text){
   const url = shareLink(list);
   if(canNativeShare()){
-    navigator.share({ title:'Marvel Ranker', text:'Here’s my Marvel ranking. How does yours compare?', url }).then(()=>Tally.hit('shared'))
+    navigator.share({ title:'Marvel Ranker', text:text || `I ranked ${(list || L()).final.length} Marvel titles. Now you.`, url }).then(()=>Tally.hit('shared'))
       .catch(e=>{ if(!e || e.name!=='AbortError') copyText(url, 'Link copied. Send it to a friend.'); });
   } else { copyText(url, 'Link copied. Send it to a friend.'); Tally.hit('shared'); }
 }
@@ -2578,6 +2585,56 @@ function bestListFor(order){
     b.final.filter(i=>set.has(i)).length - a.final.filter(i=>set.has(i)).length)[0] || null;
 }
 
+/* ---------- a friend's challenge ----------
+   A list made from a friend's link keeps that friend's order in l.vs, so finishing it leads back to the two of you, on any device.
+   It is always a list of its own: nothing the visitor already has is changed. */
+const vsKey = f=>f.name + '|' + [...f.order].sort((a,b)=>a-b).join(), callThem = f=>f.name==='A friend' ? 'your friend' : f.name;
+const inCommon = (l, f)=>{ const set = new Set(f.order); return l && l.final ? l.final.filter(i=>set.has(i)).length : 0; };
+function challengeFor(f){ const k = vsKey(f), all = S.lists.filter(l=>l.vs && vsKey(l.vs)===k); return all.find(l=>!l.final) || all[0] || null; }
+function rivalOf(l){ const k = vsKey(l.vs); return S.friends.find(f=>vsKey(f)===k && f.title===l.vs.title) || l.vs; }   // the saved copy has grades and takes too
+function startChallenge(f){
+  const had = challengeFor(f); if(had && !had.final) return goToList(had);
+  const about = (f.title || '').replace(/ vs .*$/, ''), l = newListObj(Array.from(/^(my (list|ranking)( \d+)?|ranking)?$/i.test(about) ? 'Marvel' : about).slice(0,20).join('').trim() + ' vs ' + Array.from(callThem(f)).slice(0,16).join(''));
+  l.seen = [...f.order].sort((a,b)=>a-b);   // not in the friend's order, so it gives nothing away
+  l.vs = { name:f.name, title:f.title || '', order:[...f.order] };
+  S.lists.push(l); goToList(l);
+}
+// the match with the friend this list answers; false when there is none to show
+function showMatch(l){
+  if(!l || !l.vs || inCommon(l, l.vs)<2) return false;
+  show('compare', { decoded:rivalOf(l), mine:l.id }); return true;
+}
+const showDone = l=>showMatch(l) || show('results');
+function challengeHTML(f){
+  const n = f.order.length, l = challengeFor(f), going = l && !l.final, st = going && listStatus(l);
+  return `
+      <div class="field cmp-field ch-field"><div class="ch-art" aria-hidden="true"></div>
+        <h1 class="h-disp">${esc(f.name)} ranked ${n}.<br>Now you.</h1>
+        <p>${going ? `${st.sub}. Finish to see how closely you match.` : 'Rank the same titles, two posters at a time, then see how closely you match.'}</p>
+        <div class="cmp-mine"><button class="btn" data-challenge>${going ? 'Keep going' : `Rank the same ${n}`}</button></div></div>
+      <div class="fl-wrap" id="ch-list" style="margin-top:14px"><h2 class="fl-note">${esc(f.name)}’s ${esc(f.title && f.title!=='their ranking' ? f.title : 'ranking')}</h2>${fullListHTML(f.order, null, '', f.grades)}</div>`;
+}
+function bindChallenge(out, f){
+  const art = out.querySelector('.ch-art');
+  [...f.order].sort((a,b)=>a-b).filter((_,k,a)=>k % Math.ceil(a.length/5)===0).forEach(i=>art.appendChild(posterEl(i)));
+  out.querySelectorAll('[data-mth]').forEach(h=>h.appendChild(posterEl(+h.dataset.mth))); bindInfo(out);
+  out.querySelector('[data-challenge]').onclick = ()=>startChallenge(f);
+}
+// under a match: send the result back, or rank the rest of the friend's titles
+function matchMoreHTML(f, l, n){
+  if(l.vs && vsKey(l.vs)===vsKey(f)) return `<div class="cmp-mine"><button class="btn" id="ch-send">Send ${esc(callThem(f))} the result</button><button class="btn ghost" id="ch-mine">See my list</button></div>`;
+  if(n>=f.order.length) return '';
+  const c = challengeFor(f); if(c && c.final) return '';   // that one is already among the lists to compare
+  return `<div class="ch-more">Your list has ${n} of the ${f.order.length} titles ${esc(callThem(f))} ranked.<br><button class="btn small" data-challenge>${c ? 'Keep ranking them' : `Rank the same ${f.order.length}`}</button></div>`;
+}
+function bindMatchMore(out, f, l, match){
+  const c = out.querySelector('[data-challenge]'), send = $('#ch-send'); if(c) c.onclick = ()=>startChallenge(f);
+  if(!send) return;
+  Preview.check(); $('#ch-mine').onclick = ()=>{ S.active = l.id; save(); show('results'); };
+  const go = ()=>shareLinkOut(l, `We match ${match}% on Marvel. See where we disagree.`);
+  send.onclick = ()=>S.name ? go() : askName(go);
+}
+
 /* ---------- COMPARE ---------- */
 let cmpTab = 'theirs';
 function fullListHTML(order, other, otherLabel, g){
@@ -2589,7 +2646,7 @@ function fullListHTML(order, other, otherLabel, g){
     </div>`).join('');
 }
 function renderCompare(arg){
-  cmpTab = 'theirs';
+  cmpTab = arg && arg.mine ? 'high' : 'theirs';
   const root = $('#scr-compare');
   const friend = arg && arg.decoded;
   root.classList.toggle('has-friend', !!friend);
@@ -2615,7 +2672,7 @@ function renderCompare(arg){
     S.name ? shareLinkOut(l) : askName(()=>shareLinkOut(l));
   };
   renderSavedFriends();
-  if(friend) runCompare(friend);
+  if(friend) runCompare(friend, arg.mine);
 }
 function bindInfo(root){ root.querySelectorAll('[data-info]').forEach(r=>{ r.tabIndex = 0; r.setAttribute('role','button'); r.onclick = ()=>openInfo(+r.dataset.info); r.onkeydown = e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); r.click(); } }; }); bindTakes(root); }
 function renderSavedFriends(){
@@ -2630,22 +2687,14 @@ function runCompare(friend, myListId){
   const existing = S.friends.findIndex(f=>f.name===friend.name && (f.title||'')===(friend.title||''));
   const rec = Core.cleanFriend({ ...friend, at: Date.now() });
   if(existing>=0) S.friends[existing]=rec; else S.friends.push(rec);
+  S.lists.forEach(l=>{ if(l.vs && vsKey(l.vs)===vsKey(rec)) l.vs = { name:rec.name, title:rec.title, order:[...rec.order] }; });   // a newer link from the same friend
   save(); renderSavedFriends();
 
   const out = $('#cmp-out');
 
   const done = completedLists();
-  if(!done.length){
-    out.innerHTML = `
-      <div class="field cmp-field"><div class="cmp-hero solo"><h1 class="cmp-name">${esc(friend.name)}’s ${esc(friend.title && friend.title!=='their ranking' ? friend.title : 'ranking')}</h1></div>
-        <div class="cmp-verdict">${friend.order.length} titles<small>Rank your own to see how you compare.</small></div>
-        <div class="cmp-mine"><button class="btn" id="cmp-build">Make my list</button></div></div>
-      <div class="fl-wrap" style="margin-top:14px">${fullListHTML(friend.order, null, '', friend.grades)}</div>`;
-    out.querySelectorAll('[data-mth]').forEach(h=>h.appendChild(posterEl(+h.dataset.mth))); bindInfo(out);
-    $('#cmp-build').onclick = ()=>show('home');
-    return;
-  }
-  const myList = (myListId && done.find(l=>l.id===myListId)) || bestListFor(friend.order);
+  const myList = (myListId && done.find(l=>l.id===myListId)) || done.find(l=>l.vs && vsKey(l.vs)===vsKey(friend)) || bestListFor(friend.order);
+  if(!myListId && inCommon(myList, friend)<2){ out.innerHTML = challengeHTML(friend); return bindChallenge(out, friend); }
   const listPicker = done.length>1 ? `
     <div class="cmp-mine"><span>Your side:</span>${done.map(l=>`<button class="chip ${l.id===myList.id?'on':''}" data-mylist="${esc(l.id)}">${esc(l.title)}</button>`).join('')}</div>` : '';
 
@@ -2698,7 +2747,7 @@ function runCompare(friend, myListId){
         <div class="cmp-name them">${esc(friend.name)}</div>
       </div>
       <div class="cmp-verdict">${verdict}<small>${n} title${n===1?'':'s'} in common</small></div>
-      ${listPicker}
+      ${matchMoreHTML(friend, myList, n)}${listPicker}
     </div>
     <div class="cmp-tabs scrollrow" id="cmp-tabs">
       ${[['theirs',`${esc(friend.name)}’s full list`],['mine','My full list'],['both','Side by side'],['high','Highlights'],...(friend.takes ? [['takes','Takes']] : [])]
@@ -2724,7 +2773,7 @@ function runCompare(friend, myListId){
     pn.querySelectorAll('[data-mth]').forEach(h=>h.appendChild(posterEl(+h.dataset.mth))); bindInfo(pn);
   };
   out.querySelectorAll('[data-tab]').forEach(b=>b.onclick = ()=>{ cmpTab = b.dataset.tab; drawTab(); });
-  out.querySelectorAll('[data-mylist]').forEach(b=>b.onclick = ()=>runCompare(friend, b.dataset.mylist));
+  out.querySelectorAll('[data-mylist]').forEach(b=>b.onclick = ()=>runCompare(friend, b.dataset.mylist)); bindMatchMore(out, friend, myList, match);
   drawTab();
 }
 
@@ -3848,9 +3897,19 @@ function handleHash(){
   try{ show('compare', { decoded: decodeShare(m[1]) }); return true; }
   catch(e){ toast('That link is incomplete. Ask your friend to send it again.'); return false; }
 }
-try{ history.replaceState({ scr:'home' }, ''); }catch(e){}
+// a refresh stays on a friend's page and in the middle of a challenge
+function resume(was){
+  if(!was || BROKEN || /#(c|sync)=/.test(location.hash)) return false;
+  const friend = was.scr==='compare' && was.arg && Core.cleanFriend(was.arg.decoded), l = S.lists.find(x=>x.id===was.list);
+  if(!friend && !(l && l.vs && !l.final && ['pick','tiers','rank'].includes(was.scr))) return false;
+  if(!friend) S.active = l.id;
+  FROM_BACK = true; try{ friend ? show('compare', { ...was.arg, decoded:friend }) : goToList(l); } finally { FROM_BACK = false; }
+  return true;
+}
+let resumed = false; try{ resumed = resume(history.state); }catch(e){}
+if(!resumed) try{ history.replaceState({ scr:'home' }, ''); }catch(e){}
 window.addEventListener('hashchange', handleHash);
-if(!handleHash()) show('home');
+if(!resumed && !handleHash()) show('home');
 if(arriving) setTimeout(()=>{
   if(arriving.done) return toast('Marvel Ranker has a new address. Your lists came along.');
   if(localStorage.getItem('marvelRankerMoved')===arriving.sig) return;
