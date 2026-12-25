@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "marvel-ranker-scores",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-06-01",
+  // each account has its own database, so change this id if you set the service up somewhere else
+  "d1_databases": [
+    { "binding": "DB", "database_name": "marvel-ranker-scores", "database_id": "dc0bc121-1148-4ea3-93a1-f112a5e9859e" }
+  ],
+  // request logs hold visitors' connection details, so only errors are logged
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  "vars": {
+    "ALLOWED_ORIGINS": "https://marvelranker.com,https://www.marvelranker.com,https://adamadlerdesign-sys.github.io",
+    "MIN_RANKINGS": "20"
+  }
+}
