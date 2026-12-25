@@ -627,6 +627,36 @@ textarea.inp{display:block;font:16px/1.45 var(--body);min-height:120px;padding:1
 .row.slot:hover{color:var(--txt);border-color:var(--faint)}
 @media (max-width:760px){.res-copy .lock-chip{margin-top:4px}}
 @media (max-width:600px){.play-tools.four{flex-wrap:wrap}.play-tools.four #rk-close{flex:1 0 100%}.row.slot .hole{width:44px}}
+
+/* ---------- the banner on a list's page ---------- */
+#res-h1{line-height:.98;padding-right:.06em}
+.taste{margin-top:12px;font-size:19px;line-height:1.45;font-weight:600;color:#fff;max-width:30em;text-wrap:pretty}
+.res-copy .sub{margin-top:14px}
+.lock-btn{gap:8px}
+.lock-btn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.res-top.has-pod{display:block;position:relative;overflow:hidden;overflow:clip;--bh:clamp(520px,37vw,640px);min-height:var(--bh);padding-block:0}
+.res-top.has-pod .res-copy{width:min(47%,540px);min-height:var(--bh);display:flex;flex-direction:column;justify-content:center;padding-block:34px;position:relative;z-index:1}
+#res-h1{--fit-max:260;--fit-tall:270}
+.slabs{position:absolute;inset:0 -50px 0 calc(50% + 10px);display:flex;gap:10px;transform:skewX(-9deg)}
+.slab{position:relative;overflow:hidden;flex:1 1 0;background:var(--red);cursor:pointer;padding:0;text-align:left}
+.slab.s1{flex-grow:1.55}
+.slab .poster{position:absolute;inset:-1px -52px;width:auto;height:auto;aspect-ratio:auto;border-radius:0;transform:skewX(9deg);transition:transform .35s ease}
+.slab:hover .poster{transform:skewX(9deg) scale(1.04)}
+.slab .poster img{width:100%;height:100%;object-fit:cover;object-position:50% 40%}
+.slab .s-n{position:absolute;left:-2px;bottom:-1px;z-index:2;background:var(--red);color:#fff;font:400 58px/1 var(--disp);padding:12px 20px 10px 14px}
+.slab.s1 .s-n{font-size:104px;color:var(--gold);padding:14px 28px 12px 18px}
+.slab .s-n span{display:block;transform:skewX(9deg)}
+.slab:focus-visible{outline-offset:-5px}
+@media (prefers-reduced-motion:reduce){.slab .poster{transition:none}}
+@media (max-width:760px){
+  #res-h1{--fit-max:150;--fit-tall:170}
+  .res-top.has-pod{min-height:0;display:flex;flex-direction:column;align-items:stretch}
+  .slabs{position:relative;inset:auto;order:-1;height:256px;margin-inline:calc(50% - 50vw - 26px);gap:7px}
+  .res-top.has-pod .res-copy{display:flex;width:100%;min-height:0;padding-block:18px 24px;gap:16px}
+  .slab .poster{inset:-1px -26px}
+  .slab .s-n{font-size:38px;padding:8px 12px 6px 9px}.slab.s1 .s-n{font-size:62px;padding:9px 16px 7px 58px}
+  .taste{font-size:17px}
+}
 </style>
 </head>
 <body>
@@ -2059,6 +2089,34 @@ function finishRanking(){   // confetti, then the podium
 /* ---------- RESULTS ---------- */
 let resFilter = 'all', resQuery = '', resEditing = false;
 function currentOrder(){ return L().final ? L().final : (L().rank ? L().rank.sorted.flat() : []); }
+/* ---------- the banner on a list's page ---------- */
+const NUMS = ['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten'];
+const FRANCHISES = [['Avengers',/avengers/i],['Spider-Man',/spider-man/i],['X-Men',/^x-men/i],['Captain America',/^captain america/i],['Guardians',/guardians of the galaxy/i],['Thor',/^thor\b/i],['Iron Man',/^iron man/i],['Deadpool',/^deadpool/i],['Ant-Man',/^ant-man/i],['Black Panther',/^black panther/i],['Fantastic Four',/fantastic four/i],['Venom',/^venom/i],['Blade',/^blade/i],['Daredevil',/^daredevil/i],['Punisher',/punisher/i]];
+function tasteLine(order){   // only what the order itself says
+  const T = i=>CATALOG[i], out = [], n = order.length;
+  if(n>=10){
+    const top = order.slice(0,10); let best = null;
+    FRANCHISES.forEach(([name,re])=>{ const got = top.filter(i=>re.test(T(i).t)); if(got.length>=3 && (!best || got.length>best.got.length)) best = {name, got}; });
+    if(best) out.push(`${NUMS[best.got.length]} ${best.name} ${best.got.every(i=>T(i).m==='film') ? 'films' : 'titles'} in the top ten.`);
+  }
+  const shows = order.filter(i=>T(i).m==='show').length, films = order.filter(i=>T(i).m==='film').length;
+  if(shows>=3 && films>=3){
+    const at = order.findIndex(i=>T(i).m==='show');
+    out.push(at===0 ? `${T(order[0]).t} beats every film.` : `${T(order[at]).t} is the highest show, at No. ${at+1}.`);
+  }
+  if(n>=5) out.push(`Last place: ${T(order[n-1]).t}${/[.?!]$/.test(T(order[n-1]).t) ? '' : '.'}`);
+  return out.join(' ');
+}
+function fitTitle(){   // the biggest size at which the list's name fits without breaking a word
+  const h = document.getElementById('res-h1'); if(!h || !h.clientWidth) return;
+  const cs = getComputedStyle(h), max = +cs.getPropertyValue('--fit-max') || 200, tall = +cs.getPropertyValue('--fit-tall') || 240;
+  h.style.overflowWrap = 'normal'; let s = max;
+  for(; s>38; s-=2){ h.style.fontSize = s+'px'; if(h.scrollWidth<=h.clientWidth && h.offsetHeight<=tall) break; }
+  h.style.fontSize = s+'px'; if(s<=38) h.style.overflowWrap = 'anywhere';
+}
+addEventListener('resize', fitTitle);
+if(document.fonts) document.fonts.ready.then(fitTitle);
+
 function renderResults(){
   const root = $('#scr-results');
   if(!L()) return show('home');
@@ -2070,28 +2128,29 @@ function renderResults(){
   if(resFilter!=='all' && !cats.includes(resFilter)) resFilter = 'all';
   const rs = L().rankStats;
   const stats = !rs ? '' : rs.derived ? `, in the order from “${esc(rs.derived)}”` : rs.comps ? `, settled in ${rs.comps} matchups` : '';
-  const pod = (k)=>`<div class="pod p${k+1}"><div data-pp="${k}"></div><div class="p-n">${k+1}</div><div class="p-name">${esc(CATALOG[order[k]].t)}</div></div>`;
+  const slab = (k)=>`<button class="slab s${k+1}" data-slab="${k}" aria-label="Number ${k+1}, ${esc(CATALOG[order[k]].t)}. Open its page"><span class="s-n" aria-hidden="true"><span>${k+1}</span></span></button>`, top3 = ()=>`<div class="slabs">${[0,1,2].map(slab).join('')}</div>`;
+  const hasTop = isFinal && order.length>=3, taste = isFinal ? tasteLine(order) : '';
 
   root.innerHTML = `
-    <div class="field res-top">
+    <div class="field res-top${hasTop ? ' has-pod' : ''}">
       <div class="res-copy">
         <div class="h-wrap">
           ${S.name ? `<div class="kicker">${esc(S.name)}’s ranking</div>` : ''}
-          <h1 class="h-disp">${esc(L().title)}</h1>
-          <div class="sub">${isFinal ? `${order.length} titles${stats}` : `${order.length} of ${L().seen.length} placed so far`}</div>
-          ${isFinal ? `<button class="lock-chip" id="ra-lock">${L().locked ? `${ICON.lock}<span>Locked ${dayText(L().locked)}. <u>Unlock</u></span>` : `${ICON.unlock}<span>Still working on it. <u>Lock it</u></span>`}</button>` : ''}
+          <h1 class="h-disp" id="res-h1">${esc(L().title)}</h1>
+          ${taste ? `<p class="taste">${esc(taste)}</p>` : ''}
+          <div class="sub">${isFinal ? `${order.length} titles${stats}${L().locked ? `. Locked ${dayText(L().locked)}` : ''}` : `${order.length} of ${L().seen.length} placed so far`}</div>
         </div>
         <div class="res-actions">${isFinal ? `
           <button class="btn" id="ra-share">Share</button>
           <button class="btn ghost" data-nav="compare">Compare</button>
           <button class="btn ghost" id="ra-more">More</button>` : '<button class="btn" id="ra-resume">Keep ranking</button>'}</div>
       </div>
-      ${isFinal && order.length>=3 ? `<div class="podium">${pod(1)}${pod(0)}${pod(2)}</div>` : ''}
+      ${hasTop ? top3() : ''}
     </div>
     <div class="res-tools">
       <input id="res-search" class="inp" type="search" placeholder="Search this list" aria-label="Search this list" value="${esc(resQuery)}">
       ${canAdd ? '<button class="minibtn" id="chip-add">Add a title</button>' : ''}
-      ${isFinal ? `<button class="${resEditing?'btn small gold':'minibtn'}" id="chip-edit">${resEditing?'Done':'Edit order'}</button>` : ''}
+      ${isFinal ? `<button class="${resEditing?'btn small gold':'minibtn'}" id="chip-edit">${resEditing?'Done':'Edit order'}</button><button class="minibtn lock-btn" id="ra-lock" aria-pressed="${!!L().locked}">${L().locked ? ICON.lock+'Unlock' : ICON.unlock+'Lock'}</button>` : ''}
     </div>
     ${resEditing ? `<div class="edit-note">${matchMedia('(pointer:coarse)').matches ? 'Drag by the dots, or tap a title to send it to any spot.' : 'Drag a title, or click it to send it to any spot.'}</div>`
       : cats.length>1 ? `<div class="res-filter scrollrow">
@@ -2114,7 +2173,8 @@ function renderResults(){
   on('#ra-more', openMore); on('#ra-lock', ()=>setLock(L(), !L().locked));
   $('#res-search').addEventListener('input', e=>{ resQuery=e.target.value; renderResList(); });
   $('#res-search').addEventListener('keydown', e=>{ if(e.key==='Escape'){ resQuery=''; e.target.value=''; renderResList(); e.target.blur(); } });
-  renderResList();
+  root.querySelectorAll('[data-slab]').forEach(b=>{ const i = order[+b.dataset.slab]; b.prepend(posterEl(i, true)); b.onclick = ()=>show('title',{i}); });
+  renderResList(); fitTitle();
 }
 function menu(title, items){
   modal(title, `<div class="menu">${items.map((x,k)=>`<button data-k="${k}" ${x.id?`id="${x.id}"`:''}><b>${x.t}</b><span>${x.d}</span></button>`).join('')}</div>`, [{label:'Cancel',cls:'minibtn'}]);
