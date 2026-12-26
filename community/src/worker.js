@@ -13,13 +13,15 @@
    DELETE /v1/take   {key,title}     remove your take
    PUT    /v1/agree  {key,id,on}
    PUT    /v1/report {key,id}        three reports hide a take until it has been looked at
+   GET    /v1/daily                  today's matchup, its votes so far, and how yesterday's ended
+   PUT    /v1/daily  {key,day,pick}  vote in it, or change your vote
    POST   /v1/sync   {key,do,...}       one person's own saves, scrambled in their browser before they get here, see "saves" below
    POST   /v1/count  {from,phone,got}   adds to today's visitor totals, see "how many people come"
    /admin                            the page for looking at reported takes, opened with ADMIN_KEY
    /stats                            the visitor numbers, opened with ADMIN_KEY */
 
 const MIN_LIST = 5, MAX_LIST = 500, MAX_TITLE = 999, MAX_BODY = 6000;
-const LIMIT = { list: 60, fresh: 10, take: 20, agree: 200, report: 20, admin: 60, save: 10, area: 100, saves: 3000 };   // a day, per connection
+const LIMIT = { list: 60, fresh: 10, take: 20, agree: 200, report: 20, admin: 60, save: 10, area: 100, saves: 3000, vote: 100, voter: 30 };   // a day, per connection
 const TAKE_MAX = 280, REPORTS_HIDE = 3;
 const SAVE_MAX = 90000, SAVES_A_DAY = 600, DB_FULL = 380e6, DB_STOP = 450e6;   // letters in one save, changes to it a day, and the bytes from which no new saves, then no bigger ones, are taken
 const REFRESH = 10 * 60, KEEP_DAYS = 548;         // the least seconds between recounts, days an untouched list stays
@@ -38,7 +40,9 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS days (day TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS saves (id TEXT PRIMARY KEY, rev TEXT NOT NULL, data TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL)',
   'CREATE INDEX IF NOT EXISTS saves_day ON saves (day)',
-  'CREATE TABLE IF NOT EXISTS tally (day TEXT NOT NULL, src TEXT NOT NULL, dev TEXT NOT NULL, visits INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0, picked INTEGER NOT NULL DEFAULT 0, ranking INTEGER NOT NULL DEFAULT 0, finished INTEGER NOT NULL DEFAULT 0, shared INTEGER NOT NULL DEFAULT 0, counted INTEGER NOT NULL DEFAULT 0, more INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, src, dev)) WITHOUT ROWID'
+  'CREATE TABLE IF NOT EXISTS tally (day TEXT NOT NULL, src TEXT NOT NULL, dev TEXT NOT NULL, visits INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 0, picked INTEGER NOT NULL DEFAULT 0, ranking INTEGER NOT NULL DEFAULT 0, finished INTEGER NOT NULL DEFAULT 0, shared INTEGER NOT NULL DEFAULT 0, counted INTEGER NOT NULL DEFAULT 0, more INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, src, dev)) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS daily (day TEXT PRIMARY KEY, a INTEGER NOT NULL, b INTEGER NOT NULL, na INTEGER NOT NULL DEFAULT 0, nb INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS votes (day TEXT NOT NULL, who TEXT NOT NULL, pick INTEGER NOT NULL, PRIMARY KEY (day, who)) WITHOUT ROWID'
 ];
 let ready = null;
 const setup = db => ready || (ready = db.batch(SCHEMA.map(s => db.prepare(s))).catch(e => { ready = null; throw e; }));
@@ -141,6 +145,56 @@ async function mark(req, db, allow, kind) {
     if (kind === 'report' && t.state === 'up') await db.prepare("UPDATE takes SET state = 'hidden' WHERE id = ?1 AND (SELECT COUNT(*) FROM marks WHERE take = ?1 AND kind = 'report') >= ?2").bind(b.id, REPORTS_HIDE).run();
   }
   return answer({ ok: true }, 200, allow);
+}
+
+/* ---------- the daily matchup ----------
+   One pair a day for everyone, changing at midnight in Toronto. PAIRS holds title numbers, as in CATALOG in index.html. The list starts over
+   when it runs out. A day keeps the pair it opened with, so changing PAIRS never touches a day that already has votes.
+   Who voted is kept only until that day is over, under a code that is different each day. After that only the two totals are left. */
+export const PAIRS = [
+  [18, 21], [8, 12], [76, 26], [9, 31], [71, 67], [81, 84], [0, 5], [16, 17], [69, 33], [40, 38],
+  [105, 113], [75, 78], [13, 24], [92, 69], [35, 36], [15, 22], [60, 65], [43, 56], [4, 20], [48, 50],
+  [10, 12], [11, 0], [2, 6], [71, 21], [77, 79], [23, 39], [106, 107], [3, 7], [26, 33], [80, 82],
+  [42, 44], [61, 36], [14, 9], [17, 29], [51, 105], [84, 18], [25, 32], [64, 66], [16, 28], [49, 38],
+  [59, 75], [8, 5], [19, 30], [103, 104], [72, 69], [13, 27], [94, 100], [93, 92], [45, 52], [31, 16],
+  [62, 70], [81, 76], [41, 54], [1, 95], [12, 18], [96, 101], [108, 40], [34, 39], [67, 60], [87, 83],
+  [110, 5], [24, 17], [22, 78], [47, 46], [65, 4], [21, 26], [114, 115], [35, 9], [73, 62], [57, 56],
+  [71, 8], [20, 23], [86, 80], [11, 15], [85, 98], [0, 75], [37, 26], [63, 61], [55, 45], [10, 5]
+];
+const PAIRS_FROM = Date.parse('2026-12-26T00:00:00Z');
+export const pairFor = day => { const n = Math.round((Date.parse(day + 'T00:00:00Z') - PAIRS_FROM) / 864e5); return PAIRS[((n % PAIRS.length) + PAIRS.length) % PAIRS.length]; };
+const dayBefore = day => new Date(Date.parse(day + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10);
+// seconds until the day changes in Toronto, also on the two days a year when the clocks do
+export function dayLeft(now) {
+  const next = new Date(Date.parse(statDay(now) + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
+  for (const h of ['04', '05']) { const t = Date.parse(next + 'T' + h + ':00:00Z'); if (statDay(t) === next) return Math.max(1, Math.ceil((t - now) / 1000)); }
+}
+async function dailyNow(db) {
+  const now = Date.now(), day = statDay(now), last = dayBefore(day), of = r => ({ a: r.a, b: r.b, votes: [r.na, r.nb] });
+  const rows = (await db.prepare('SELECT day, a, b, na, nb FROM daily WHERE day IN (?, ?)').bind(day, last).all()).results;
+  const t = rows.find(r => r.day === day), y = rows.find(r => r.day === last && r.na + r.nb > 0), [a, b] = pairFor(day);
+  return { day, left: dayLeft(now), ...of(t || { a, b, na: 0, nb: 0 }), last: y ? of(y) : null };
+}
+const FRESH = { 'Cache-Control': 'no-store' };
+async function putVote(req, db, allow) {
+  const { b, status } = await body(req);
+  if (status || !isTitle(b.pick) || typeof b.day !== 'string') return no(status || 400, 'bad request', allow);
+  const d = await dailyNow(db);
+  if (b.day !== d.day) return no(409, 'a new day', allow, FRESH);
+  if (b.pick !== d.a && b.pick !== d.b) return no(400, 'not in this matchup', allow);
+  // the code is mixed with the day, so votes can't be tied to a list, a take or another day's vote
+  const id = await hex('vote|' + d.day + '|' + b.key), was = await db.prepare('SELECT pick FROM votes WHERE day = ? AND who = ?').bind(d.day, id).first('pick');
+  if (was === b.pick) return answer(d, 200, allow, FRESH);
+  if (!(await spend(req, db, 'vote')) || (was === null && !(await spend(req, db, 'voter', near(4))))) return slow(allow);
+  // all or nothing, and worked out from the vote that is stored, so a vote sent twice counts once
+  const had = t => `(SELECT COUNT(*) FROM votes WHERE day = ?1 AND who = ?2 AND pick = ${t})`;
+  const done = await db.batch([
+    db.prepare('INSERT OR IGNORE INTO daily (day, a, b) VALUES (?, ?, ?)').bind(d.day, d.a, d.b),
+    db.prepare(`UPDATE daily SET na = na + (a = ?3) - ${had('daily.a')}, nb = nb + (b = ?3) - ${had('daily.b')} WHERE day = ?1 RETURNING na, nb`).bind(d.day, id, b.pick),
+    db.prepare('INSERT INTO votes (day, who, pick) VALUES (?1, ?2, ?3) ON CONFLICT (day, who) DO UPDATE SET pick = ?3').bind(d.day, id, b.pick)
+  ]);
+  const t = done[1].results[0];
+  return answer({ ...d, votes: [t.na, t.nb] }, 200, allow, FRESH);
 }
 
 /* ---------- how many people come ----------
@@ -394,6 +448,7 @@ async function recount(db, min) {
     db.prepare('INSERT INTO days (day, v) VALUES (?1, ?2) ON CONFLICT (day) DO UPDATE SET v = ?2').bind(day, JSON.stringify(scores)),
     db.prepare('DELETE FROM days WHERE day < ?').bind(today(21)),
     db.prepare('DELETE FROM hits WHERE day < ?').bind(day),
+    db.prepare('DELETE FROM votes WHERE day < ?').bind(statDay(Date.now())),
     db.prepare("DELETE FROM meta WHERE k LIKE 'salt-%' AND k < ?").bind('salt-' + day),
     db.prepare('DELETE FROM lists WHERE day < ?').bind(today(KEEP_DAYS)),
     db.prepare('DELETE FROM saves WHERE day < ?').bind(today(KEEP_DAYS)),
@@ -434,6 +489,10 @@ export default {
       if ((pathname === '/v1/take' && (req.method === 'PUT' || req.method === 'DELETE')) || ((pathname === '/v1/agree' || pathname === '/v1/report') && req.method === 'PUT')) {
         if (!allow) return no(403, 'not from this site', null);
         await setup(env.DB); return await (pathname === '/v1/take' ? putTake(req, env.DB, allow) : mark(req, env.DB, allow, pathname.slice(4)));
+      }
+      if (pathname === '/v1/daily' && (req.method === 'GET' || req.method === 'PUT')) {
+        if (req.method === 'PUT' && !allow) return no(403, 'not from this site', null);
+        await setup(env.DB); return req.method === 'PUT' ? await putVote(req, env.DB, allow) : answer(await dailyNow(env.DB), 200, allow, FRESH);
       }
       if (pathname === '/v1/count' && req.method === 'POST') { if (!allow) return no(403, 'not from this site', null); return await count(req, env.DB, ctx, allow); }
       if (pathname === '/stats' && req.method === 'GET') return statsPage(env);
