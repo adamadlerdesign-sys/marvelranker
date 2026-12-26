@@ -12,6 +12,7 @@ The site is one file, `index.html`, with no build step and nothing to install. I
 - **Title pages**: your place, tier, grade out of 10, takes, and you against everyone.
 - **Takes**: a short opinion that always shows your rank and grade beside it. Words can be covered as a spoiler.
 - **Global**: everyone's order for the titles you've ranked, and everyone's takes. The service in `community/` counts the lists. A title gets a score from 20 rankings, and no numbers are made up before that.
+- **Today's matchup**: one pair a day that everyone votes on, at the top of Global, on the first page for someone new, and as a line on the lists page. Percentages show after you vote. The service in `community/` picks the pair and counts. If it doesn't answer, the matchup isn't shown and nothing else changes. Your vote is kept in `daily` in the save.
 - **Sharing**: a link that holds the whole list with grades and takes, a picture of your top ten, or plain text. A link's preview shows the sender's name and top three when `shareUrl` is set. **Compare** shows a friend's list next to yours.
 - **Friend challenge**: a friend's link opens as "Sam ranked 30. Now you." It makes a new list of the same titles, and finishing it opens your match. That list keeps the friend's name, title and order in `vs`, beside the usual fields.
 - Several lists, head starts from lists you've finished, backups, dark and light.
@@ -43,6 +44,7 @@ Saves stay in the browser under `marvelRankerV2`, in the same shape as before wi
 - `node tests/core.test.js` checks the ranking rules, and old saves and links, using the earlier version's own code.
 - `node tests/site.test.js` walks the whole site. It needs `npm i --no-save jsdom`.
 - `node tests/challenge.test.js` takes up a friend's link from start to match. It needs jsdom.
+- `node tests/daily.site.test.js` votes in today's matchup, also with the service missing or down. It needs jsdom. `node tests/daily.worker.test.mjs` checks the service's side. It needs miniflare@4.
 - `node tests/merge.test.js` joins saves from several devices, with random edits on three of them.
 - `node tests/sync.test.mjs` runs two separate browsers against the service on a local database. It needs jsdom and miniflare@4.
 - `node tests/worker.test.mjs` checks the service. It needs `npm i --no-save miniflare@4`.

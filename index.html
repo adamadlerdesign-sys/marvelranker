@@ -704,6 +704,24 @@ textarea.inp{display:block;font:16px/1.45 var(--body);min-height:120px;padding:1
 .res-kick{display:flex;align-items:center;flex-wrap:wrap;gap:0 14px}.res-kick .link{color:#fff;text-decoration-color:rgba(255,255,255,.6);padding:0;margin-block:-11px;font-size:inherit}
 /* the same lists on every device */
 .keep{display:flex;align-items:center;justify-content:space-between;gap:10px 18px;flex-wrap:wrap;margin:22px 0 18px;color:var(--dim)}
+/* today's matchup */
+.dm{position:relative;background:var(--panel);border-radius:var(--r);padding:20px 18px;margin:24px auto 0;max-width:640px;text-align:center}
+.dm-head{display:flex;align-items:baseline;justify-content:space-between;gap:4px 14px;flex-wrap:wrap;text-align:left}.dm-head .h-disp{font-size:clamp(28px,3.6vw,38px)}.dm-left{color:var(--dim);font-size:15px}
+.dm-duel{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:56px;max-width:440px;margin:16px auto 0}
+.dm-pick{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;width:100%;border-radius:12px;transition:transform .15s,opacity .15s}.dm-pick>span,.dm-pick>b{display:block}.dm-pick .d-name{font-size:16px;overflow-wrap:anywhere}
+.dm-pick .poster{box-shadow:0 10px 24px rgba(0,0,0,.4)}.dm-pick.on .poster{outline:5px solid var(--gold)}
+@media (hover:hover){.dm-pick:hover{transform:translateY(-4px)}.dm-pick:not(.on):hover .poster{outline:4px solid var(--txt)}}
+.dm-duel .vs{position:absolute;left:50%;top:0;margin-top:min(24%,106px);transform:translateX(-50%);font-style:normal;border-color:var(--panel);pointer-events:none}
+.dm-p{font:400 44px/1 var(--disp);letter-spacing:var(--hs,0);color:var(--dim);margin-top:auto;padding-top:8px}.dm-p:empty{display:none!important}.dm-p.top{color:var(--txt)}
+.dm-you,.dm-gap{font-weight:700;font-size:15px;line-height:24px;height:24px;color:var(--goldtx);margin-top:4px}
+.dm-bar{height:12px;border-radius:99px;overflow:hidden;background:var(--hov);max-width:440px;margin:14px auto 0}.dm-bar i{display:block;height:100%;background:var(--gold);border-right:3px solid var(--panel);transition:width .5s}
+.dm-bar.r{background:var(--gold)}.dm-bar.r i{background:var(--hov)}.dm-bar.n i{background:var(--faint)}
+.dm-say{margin-top:14px;color:var(--dim)}.dm-last{margin-top:14px;padding-top:14px;border-top:1px solid var(--line);color:var(--dim);font-size:15px}
+.dm.busy .dm-duel{opacity:.6;pointer-events:none}
+.dm-line{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:var(--panel);border-radius:var(--r);padding:12px 16px;margin-top:20px;transition:background .15s}.dm-line:hover{background:var(--panel2)}
+.dm-two{display:flex;gap:5px;flex:none}.dm-two .poster{width:40px;border-radius:5px}.dm-t{flex:1}.dm-t b,.dm-t span{display:block}.dm-t span{color:var(--dim);font-size:15px;line-height:1.35}.dm-go{font-weight:700;color:var(--goldtx);white-space:nowrap}
+@media (max-width:600px){.dm{padding:16px 14px;margin-top:18px}.dm-duel{gap:36px;max-width:330px}.dm-p{font-size:38px}}
+@media (prefers-reduced-motion:reduce){.dm-bar i,.dm-pick{transition:none}}
 .sy{display:grid;gap:14px;max-width:760px;margin-top:26px}.sy .btn-row{align-items:center}.sy-note{max-width:760px;margin-top:18px}.sy-note .link{min-height:0;padding:0}
 .sy-link{display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px;align-items:center}.sy-link .qr{width:100%;border-radius:10px;display:block}.sy-link>div{display:grid;gap:10px;justify-items:start}
 .sy-code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px;overflow-wrap:anywhere}.card .sy-link b,.sy p b{color:var(--txt)}
@@ -1522,7 +1540,10 @@ var Crowd = (function () {
   function dropTake(key, i) { return ask('/v1/take', 'DELETE', { key: key, title: i }); }
   function agree(key, id, on) { return ask('/v1/agree', 'PUT', { key: key, id: id, on: on }); }
   function report(key, id) { return ask('/v1/report', 'PUT', { key: key, id: id }); }
-  return { takes: takes, putTake: putTake, dropTake: dropTake, agree: agree, report: report, on: !!url, state: function () { return state; }, people: function () { return data ? +data.people || 0 : 0; }, stop: stop, load: load, title: title, newKey: newKey, send: send, sendSoon: sendSoon, takeOut: takeOut };
+  /* today's matchup */
+  function daily() { return url ? ask('/v1/daily', 'GET') : Promise.reject(new Error('off')); }
+  function vote(key, day, pick) { return ask('/v1/daily', 'PUT', { key: key, day: day, pick: pick }); }
+  return { daily: daily, vote: vote, takes: takes, putTake: putTake, dropTake: dropTake, agree: agree, report: report, on: !!url, state: function () { return state; }, people: function () { return data ? +data.people || 0 : 0; }, stop: stop, load: load, title: title, newKey: newKey, send: send, sendSoon: sendSoon, takeOut: takeOut };
 })();
 
 /* ---------- meta ---------- */
@@ -1915,7 +1936,7 @@ function renderHome(){
       <div class="wall" aria-hidden="true"><div class="wall-in" id="wall"></div></div>
     </div>
     ${Sync.homeHTML()}<div class="lists-grid" id="lists-grid"></div>
-    ${friends}${foot}` : `
+    <div data-daily="line"></div>${friends}${foot}` : `
     <div class="field intro">
       <div class="intro-copy">
         <h1 class="h-disp">Rank every Marvel movie and show</h1>
@@ -1930,14 +1951,14 @@ function renderHome(){
       </div>
       <div class="wall" aria-hidden="true"><div class="wall-in" id="wall"></div></div>
     </div>
-    ${friends}${foot}`;
+    <div data-daily="full"></div>${friends}${foot}`;
 
   root.querySelectorAll('[data-art]').forEach(b=>b.dataset.art.split(',').forEach(i=>b.appendChild(posterEl(+i))));
   root.querySelectorAll('[data-nav]').forEach(b=>b.addEventListener('click',()=>show(b.dataset.nav)));
   root.querySelectorAll('[data-friend]').forEach(b=>b.onclick = ()=>show('compare', { decoded: S.friends[+b.dataset.friend] }));
   root.querySelectorAll('[data-unfriend]').forEach(b=>b.onclick = ()=>removeFriend(+b.dataset.unfriend, renderHome));
 
-  fillWall($('#wall'));
+  fillWall($('#wall')); Daily.fill();
   if(!hasLists){
     $('#btn-newlist').onclick = ()=>{ S.name = ($('#inp-name').value||'').trim(); save(); openNewListModal(); };
     $('#inp-name').addEventListener('keydown', e=>{ if(e.key==='Enter') $('#btn-newlist').click(); });
@@ -3110,13 +3131,86 @@ function renderEveryone(){
     if(near.length) body += `<div class="sec fl-wrap"><h3>Closest to a global score</h3>${near.map(x=>`<button class="ev-row" data-info="${x.i}"><span class="rk"></span><span data-mth="${x.i}"></span><span class="n">${esc(CATALOG[x.i].t)}<small>${CATALOG[x.i].y}</small><span class="fill"><i style="width:${Math.min(100, 100*x.c.n/MR_CONFIG.minRankings)}%"></i></span></span><span class="s">${x.c.n} of ${MR_CONFIG.minRankings}</span></button>`).join('')}</div>`;
   }
   body += takesFeedHTML();
-  root.innerHTML = `<div class="field hero"><h1 class="h-disp">Global ranking</h1><p>${hero}</p>${btns?`<div class="btn-row">${btns}</div>`:''}</div>${body}`;
+  root.innerHTML = `<div class="field hero"><h1 class="h-disp">Global ranking</h1><p>${hero}</p>${btns?`<div class="btn-row">${btns}</div>`:''}</div><div data-daily="full"></div>${body}`; Daily.fill();
   root.querySelectorAll('[data-mth]').forEach(h=>h.appendChild(posterEl(+h.dataset.mth)));
   root.querySelectorAll('[data-info]').forEach(b=>b.onclick = ()=>show('title',{i:+b.dataset.info})); bindTakes(root);
   root.querySelectorAll('[data-nav2]').forEach(b=>b.onclick = ()=>show(b.dataset.nav2));
   const r = root.querySelector('[data-retry]'); if(r) r.onclick = ()=>loadCrowd(true);
   const c = $('#ev-count'); if(c) c.onclick = ()=>S.crowd && S.crowd.on ? leaveCrowd() : joinCrowd();
 }
+
+/* ---------- today's matchup ----------
+   One pair a day for everyone. The service picks it and counts the votes, and the page only shows what it answers. With no answer the
+   matchup isn't there, and the rest of the page is as it always was. Percentages stay covered until you vote, so they don't sway you. */
+const Daily = (()=>{
+  let now = null, got = 0, going = null, busy = false, turn = 0, peek = '', looks = 0;
+  const count = v=>Number.isInteger(v) && v>=0, pair = d=>d && CATALOG[d.a] && CATALOG[d.b] && d.a!==d.b && Array.isArray(d.votes) && d.votes.length===2 && d.votes.every(count);
+  const good = d=>pair(d) && typeof d.day==='string' && d.left>0;
+  const left = ()=>now.left-(Date.now()-got)/1000, over = ()=>left()<=0;
+  const mine = ()=>{ const d = S.daily; return now && d && d.day===now.day && (d.pick===now.a || d.pick===now.b) ? d.pick : null; };
+  const take = d=>{ if(!good(d)) throw new Error('shape'); now = d; got = Date.now(); };
+  const share = ([x,y])=>{ if(!(x+y)) return null; const p = Math.round(100*x/(x+y)), q = x && y ? Math.min(99, Math.max(1, p)) : p; return [q, 100-q]; };   // one vote is never shown as 0%
+  const many = n=>`${n.toLocaleString('en-US')} vote${n===1?'':'s'}`;
+  const until = ()=>{ const m = Math.max(1, Math.ceil(left()/60)), h = Math.round(m/60); return `New one in ${m<60 ? `${m} minute${m===1?'':'s'}` : `${h} hour${h===1?'':'s'}`}`; };
+  const slots = ()=>$$('.screen.active [data-daily]'), named = i=>`${esc(CATALOG[i].t)}${CATALOG.filter(x=>x.t===CATALOG[i].t).length>1 ? ` (${CATALOG[i].y})` : ''}`;
+
+  function load(force){
+    if(!Crowd.on || going || busy || (now && !force && !over() && Date.now()-got<30000)) return;
+    const t = turn;
+    going = Promise.resolve().then(Crowd.daily).then(d=>{ if(t===turn) take(d); }).catch(()=>{ if(now && over()) now = null; }).finally(()=>{ going = null; draw(); });
+  }
+  function words(){
+    const n = now.votes[0]+now.votes[1], me = mine(), p = share(now.votes); if(me===null && peek!==now.day) return n ? `Tap the better one. ${many(n)} so far.` : 'Tap the better one. Nobody has voted yet today.';
+    if(me===null) return n ? `${many(n)} so far. You can still tap one.` : 'Nobody has voted yet today. You can still tap one.';
+    const at = p ? p[me===now.a?0:1] : 100;
+    return (n<=1 ? 'Yours is the first vote today.' : `${at>50 ? 'Most people agree with you' : at===50 ? 'It’s an even split' : 'Most people picked the other one'}. ${many(n)} so far.`)+' Changed your mind? Tap the other poster.';
+  }
+  function numbers(box){   // only the figures, so a new count never makes the posters blink
+    const p = share(now.votes), open = mine()!==null || peek===now.day;
+    box.querySelectorAll('.dm-p').forEach((b,k)=>{ b.textContent = open && p ? p[k]+'%' : ''; b.classList.toggle('top', !!p && p[k]>=50); });
+    const bar = box.querySelector('.dm-bar'); bar.hidden = !(open && p); if(p) bar.firstChild.style.width = p[0]+'%';
+    [['.dm-say', words()], ['.dm-left', until()]].forEach(([q,t])=>{ const e = box.querySelector(q); if(e.textContent!==t) e.textContent = t; });
+  }
+  function full(box){
+    const me = mine(), sig = [now.day, now.a, now.b, me, peek].join(); if(box.dataset.sig===sig) return numbers(box);
+    const y = now.last, yp = pair(y) && share(y.votes), held = box.contains(document.activeElement) && document.activeElement.dataset.vote, k = yp && yp[1]>yp[0] ? 1 : 0;
+    box.dataset.sig = sig; box.className = 'dm'; box.setAttribute('role','region'); box.setAttribute('aria-label','Today’s matchup');
+    box.innerHTML = `<div class="dm-head"><h2 class="h-disp">Today’s matchup</h2><span class="dm-left"></span></div>
+      <div class="dm-duel">${[now.a,now.b].map(i=>`<button class="dm-pick${me===i?' on':''}" data-vote="${i}" aria-pressed="${me===i}"><span class="dm-art"></span><span class="d-name">${esc(CATALOG[i].t)}</span><span class="d-year">${CATALOG[i].y}</span><b class="dm-p"></b>${me===i?'<span class="dm-you">Your pick</span>':me!==null?'<span class="dm-gap"></span>':''}</button>`).join('')}<i class="vs" aria-hidden="true">VS</i></div>
+      <div class="dm-bar${me===now.b?' r':me===null?' n':''}" aria-hidden="true" hidden><i></i></div>
+      <p class="dm-say" role="status"></p>${me===null && peek!==now.day ? '<button class="link" data-peek>Haven’t seen both? See the votes</button>' : ''}
+      ${yp ? `<p class="dm-last">Yesterday: ${yp[0]===yp[1] ? `${named(y.a)} and ${named(y.b)} tied` : `${named(k?y.b:y.a)} beat ${named(k?y.a:y.b)}, ${yp[k]}% to ${yp[1-k]}%`}, from ${many(y.votes[0]+y.votes[1])}.</p>` : ''}`;
+    box.querySelectorAll('.dm-art').forEach((h,n)=>h.appendChild(posterEl(n ? now.b : now.a)));
+    box.querySelectorAll('[data-vote]').forEach(b=>{ b.onclick = ()=>vote(+b.dataset.vote); if(b.dataset.vote===held) b.focus({preventScroll:true}); });
+    const pk = box.querySelector('[data-peek]'); if(pk) pk.onclick = ()=>{ peek = now.day; draw(); const b = box.querySelector('[data-vote]'); if(b) b.focus({preventScroll:true}); load(true); };
+    numbers(box);
+  }
+  function line(box){
+    const me = mine(), p = share(now.votes), k = p && p[1]>p[0] ? 1 : 0, sub = me===null || !p ? `${named(now.a)} or ${named(now.b)}?` : p[0]===p[1] ? 'An even split so far' : `${named(k?now.b:now.a)} leads, ${p[k]}% to ${p[1-k]}%`;
+    const sig = [now.day, now.a, now.b, me, sub].join(); if(box.dataset.sig===sig) return; box.dataset.sig = sig;
+    box.innerHTML = `<button class="dm-line"><span class="dm-two"></span><span class="dm-t"><b>Today’s matchup</b><span>${sub}</span></span><span class="dm-go">${me===null ? 'Vote' : 'See votes'}</span></button>`;
+    [now.a,now.b].forEach(i=>box.querySelector('.dm-two').appendChild(posterEl(i))); box.firstChild.onclick = ()=>show('everyone');
+  }
+  function draw(){
+    slots().forEach(box=>{
+      if(!now || over()){ if(box.dataset.sig){ box.replaceChildren(); box.className = ''; ['role','aria-label','data-sig'].forEach(a=>box.removeAttribute(a)); } return; }
+      box.dataset.daily==='line' ? line(box) : full(box);
+    });
+  }
+  function vote(i){
+    if(busy || !now || mine()===i) return; if(over()) return load(true);
+    const day = now.day; busy = true; turn++; slots().forEach(b=>b.classList.add('busy'));
+    Crowd.vote(crowdKey(), day, i).then(d=>{ take(d); S.daily = { day, pick:i }; save(); }).catch(e=>{
+      if(e && e.status===409){ toast('That matchup just ended. Here is the new one.'); return true; }
+      toast(e && e.status===429 ? 'Too many votes from this connection today. Try again tomorrow.' : 'Couldn’t count your vote. Try again.');
+    }).then(again=>{ busy = false; turn++; looks = 0; slots().forEach(b=>b.classList.remove('busy')); draw(); if(again===true) load(true); });
+  }
+  // while the whole matchup is on screen its votes are looked up every half minute, for ten minutes at most. The line on the lists page isn't kept up
+  setInterval(()=>{ if(!now || document.visibilityState==='hidden' || !slots().some(b=>b.dataset.daily==='full')) return; if(over() || looks++<20) load(true); else draw(); }, 30000);
+  document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && slots().length){ looks = 0; load(); } });
+  return { load, fill:()=>{ looks = 0; draw(); load(); } };
+})();
+
 const ICON_UP = `<span class="mv up">${ICON.arrowUp}</span>`;
 const SENT_NO = e=>e && e.status===429 ? 'Too many changes from here today. Try again tomorrow.' : null;
 // the key is saved before the first try, so trying again replaces the same entry and never adds a second one
@@ -3233,7 +3327,7 @@ function renderAbout(){
     <h3>How ranking works</h3><p>Each title is compared with the middle of your list, then the middle of the half it lands in, until it has a place. It never asks what it can already work out.</p><p>Scores out of 10 come from a title’s place on your list alone. Tiers are your own call, and so are grades. Neither changes scores or order. Lock a list to keep its order as it is.</p>
     <h3>What is kept, and where</h3><p>Your lists are saved in this browser. There are no ads. Copy a backup to move them by hand.</p>
     <p>If you choose “Keep them on every device”, your name, lists, grades, takes and friends’ lists are also stored for your other devices. They are scrambled in your browser first, with a key that only your passkey or private link holds, so nobody else can read them. There is no email and no password. To stop misuse, your connection is remembered in scrambled form until the end of the day when you first store them. “Delete the stored copy” deletes it, and a copy no device has opened for 18 months is deleted by itself. If you lose every device, your passkey and your private link, nobody can get the stored copy back for you.</p><p>A share link holds the list itself, your grades and takes for it, and the name you typed. It isn’t stored anywhere, but anyone with the link can read it.</p>${Preview.url ? '<p>The first part of a share link holds your name, your top three and how many titles you ranked. Our preview service reads that part to show a preview in a chat or a post, and does not keep it. Your full list, grades and takes come after the # in the link, and browsers don’t send that part to any server. Anyone you send the link to can pass it on, and a chat app may keep the preview it made. To share without this, use a picture or text.</p>' : ''}
-    <p>${Crowd.on ? 'If you press “Count my list”, on a finished list or on the Global page, the order of that one list is sent and stored with a random code, never your name. When you change the list, the new order replaces it. Another list is sent only if you press again. To stop misuse, your connection is remembered in scrambled form until the end of the day. “Take my list out” deletes the list, and a list nobody has touched for 18 months is deleted by itself. A take is sent only when you post it, with your name, rank and grade. Removing it deletes it, and anyone can report one.' : 'The global ranking isn’t open yet, so nothing you rank leaves this browser unless you share it.'}</p>
+    <p>${Crowd.on ? 'If you press “Count my list”, on a finished list or on the Global page, the order of that one list is sent and stored with a random code, never your name. When you change the list, the new order replaces it. Another list is sent only if you press again. To stop misuse, your connection is remembered in scrambled form until the end of the day. “Take my list out” deletes the list, and a list nobody has touched for 18 months is deleted by itself. A take is sent only when you post it, with your name, rank and grade. Removing it deletes it, and anyone can report one. A vote in today’s matchup is stored under a random code that changes every day, and deleted soon after the day is over. Only the totals stay.' : 'The global ranking isn’t open yet, so nothing you rank leaves this browser unless you share it.'}</p>
     ${Tally.aboutHTML()}
     <h3>Posters</h3><p>Posters belong to their studios and are shown to help you recognise a title. They load from the sites that host them, which can see that your browser asked for a picture. If one can’t load, the site draws its own cover.${Preview.url ? ' The picture in a shared link’s preview uses small copies kept with this site.' : ''}</p>
     <h3>Spoilers</h3><p>Stories stay hidden for anything that isn’t on one of your lists, until you choose to see them. Full plots are covered for every title until you tap Show spoilers. In takes, covered words open when you tap them, and takes on brand new titles start fully covered.</p></div>`;
